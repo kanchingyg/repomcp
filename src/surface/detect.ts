@@ -59,7 +59,7 @@ function scanSignals(root: string): Signals {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
       const deps = { ...(pkg.dependencies as object), ...(pkg.devDependencies as object) } as Record<string, string>;
       uiDeps.push(...UI_DEPS.filter((d) => d in deps));
-      if ((pkg.exports || pkg.main || pkg.module) && !pkg.private) libEntry = "package.json";
+      if ((pkg.exports || pkg.main || pkg.module || pkg.name) && !pkg.private) libEntry = "package.json";
     } catch {
       /* bad json */
     }

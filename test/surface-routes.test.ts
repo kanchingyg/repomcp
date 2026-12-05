@@ -54,3 +54,10 @@ describe("app vs api", () => {
         expect(v.skipped[0].kind).toBe("routes");
     });
 });
+
+describe("settings getters are not routes", () => {
+    it("ignores app.get('setting name') calls", async () => {
+        const d = repo({ "lib/x.js": "const express = require('express');\napp.get('query parser fn');\napp.get('/real', h);\n" });
+        expect(await keys(d)).toEqual(["GET /real"]);
+    });
+});

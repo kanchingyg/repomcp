@@ -9,7 +9,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const CODE = /\.(ts|tsx|js|jsx|mjs|mts|py)$/i;
 const METHODS = "get|post|put|patch|delete";
 
-const NAMED_RECEIVER = new RegExp(`(?:^|[^\\w])(?:app|router|api|server|fastify)\\.(${METHODS}|all)\\s*\\(\\s*['"\`]([^'"\`]+)['"\`]`, "gim");
+const NAMED_RECEIVER = new RegExp(`(?:^|[^\\w])(?:app|router|api|server|fastify)\\.(${METHODS}|all)\\s*\\(\\s*['"\`](\\/[^'"\`]*)['"\`]`, "gim");
 const ANY_RECEIVER = new RegExp(`(?:^|[^\\w.@])\\w+\\.(${METHODS})\\s*\\(\\s*['"\`](\\/[^'"\`\\s]*)['"\`]`, "gm");
 const DECORATOR = new RegExp(`@\\w+\\.(${METHODS})\\s*\\(\\s*['"](\\/[^'"]*)['"]`, "gm");
 const FLASK = /@\w+\.route\s*\(\s*['"](\/[^'"]*)['"](?:\s*,\s*methods\s*=\s*[[(]([^\])]*)[\])])?/gm;
