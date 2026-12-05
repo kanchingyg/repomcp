@@ -187,7 +187,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     // A lone script that reads its argv by hand and has no usage string to read: served with free arguments when the README shows how to call it.
     if (!declared.length && !scripts.length) {
       for (const sc of bareScripts) {
-        if (!sc.handRolled || !freeExamples(root, commandNames(sc.rel, sc.bin)).length) continue;
+        if (!sc.handRolled || !freeExamples(root, commandNames(sc.rel, sc.bin)).some((x) => (x.args.args as unknown[]).length > 0)) continue;
         entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: [...sc.signals, "reads its arguments by hand; the README shows how to call it"], mentioned: true, scripts: bareScripts.length }, f), script: sc });
       }
     }
