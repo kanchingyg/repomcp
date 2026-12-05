@@ -6,7 +6,9 @@ import { runBinaryAsync } from "../adapters/cli-crawler.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import type { DeclaredCli } from "./cli.js";
-import { SAFE_BIN, readmeText } from "./cli.js";
+import { SAFE_BIN, cliSurface, readmeText } from "./cli.js";
+import { staticOptions, toNodes, type StaticCmd } from "./static-opts.js";
+import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
 
 /**
@@ -16,7 +18,7 @@ import type { Surface } from "./types.js";
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "examples", "example", "fixtures", "docs", "e2e", "testdata", "migrations"]);
 const NOT_ENTRY = /^(setup|conftest|__init__|__main__|manage|noxfile|fabfile|tasks|webpack\.config|vite\.config|rollup\.config|jest\.config|eslint\.config|babel\.config|gulpfile|gruntfile)\.|^test_|_test\.|\.test\.|\.spec\.|\.config\./i;
 
-export type ScriptFile = { file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string };
+export type ScriptFile = { file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
 
 const read = (f: string, max = 200_000) => {
   try {
@@ -26,7 +28,10 @@ const read = (f: string, max = 200_000) => {
   }
 };
 
-/** Runnable scripts that read their arguments and answer --help without doing the work. A script that might ignore --help is left alone: asking for its help could run it. */
+/**
+ * Runnable scripts with command-line options. Options are read from the source (static-opts.ts), so describing a script never runs it.
+ * A script whose options cannot be read statically is served only after --install, and only when it answers --help safely.
+ */
 export function findScripts(root: string): { found: ScriptFile[]; unsafe: string[] } {
   const found: ScriptFile[] = [];
   const unsafe: string[] = [];
@@ -47,7 +52,7 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
         continue;
       }
       if (st.isDirectory()) {
-        if (depth < 1) walk(abs, depth + 1);
+        if (depth < 2) walk(abs, depth + 1);
         continue;
       }
       if (!st.isFile() || st.size > 400_000 || NOT_ENTRY.test(e)) continue;
@@ -75,19 +80,27 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
       }
       if (!interpreter) continue;
       // It must be something to run, not a module.
-      if (!(shebang || /__name__\s*==\s*["']__main__["']|process\.argv|\$\{?1\b|"\$@"/.test(text))) continue;
+      if (!(shebang || /__name__\s*==\s*["']__main__["']|process\.argv|\$\{?1\b|"\$@"|^(?:\w+\s*=\s*)?[\w.]+\.parse(?:_known)?_args\(|^\w+\.parse\(|^\w+\(\)\s*$|^(?:typer|fire)\.\w+\(/m.test(text))) continue;
       const rel = relative(root, abs);
       const stem = basename(e, ext).replace(/[^A-Za-z0-9._-]+/g, "_");
-      if (!safe) {
+      if (!SAFE_BIN.test(stem)) continue;
+      const spec = staticOptions(abs, text);
+      if (spec) signals.unshift(`options read from its source (${spec.flags.length} options${spec.subs.length ? `, ${spec.subs.length} commands` : ""})`);
+      else if (!safe) {
         unsafe.push(rel);
         continue;
       }
-      if (!SAFE_BIN.test(stem)) continue;
-      found.push({ file: abs, rel, interpreter, bin: stem, signals, stem });
+      found.push({ file: abs, rel, interpreter, bin: stem, signals, stem, spec });
       if (found.length >= 40) return;
     }
   };
   walk(root, 0);
+  // Two scripts of one name in different folders: the second is named after its folder.
+  const seen = new Set<string>();
+  for (const f of found) {
+    if (seen.has(f.bin)) f.bin = `${basename(join(f.file, ".."))}_${f.stem}`.replace(/[^A-Za-z0-9._-]+/g, "_");
+    seen.add(f.bin);
+  }
   return { found, unsafe };
 }
 
@@ -100,6 +113,43 @@ export function scriptShim(s: ScriptFile): string {
   writeFileSync(shim, `#!/bin/sh\nexec ${s.interpreter} ${q(s.file)} "$@"\n`, { mode: 0o700 });
   chmodSync(shim, 0o700);
   return shim;
+}
+
+/** Tools of a script read from its source: nothing runs now, the interpreter starts only when a tool is called. */
+export function staticScriptSurface(sc: ScriptFile, label = `${sc.bin} (${sc.interpreter} script)`): Surface {
+  const spec = sc.spec!;
+  const nodes = toNodes({ ...spec, summary: spec.summary ?? sc.stem.replace(/[_-]+/g, " ") });
+  const d = discoveryFromNodes(sc.bin, () => scriptShim(sc), nodes);
+  return {
+    kind: "cli",
+    source: sc.rel,
+    label,
+    confidence: d.tools.length ? "medium" : "low",
+    executable: d.tools.length > 0,
+    tools: d.tools,
+    handlers: d.handlers,
+    notes: [`${sc.rel}: options were read from its source; nothing was run. A tool starts \`${sc.interpreter} ${sc.rel}\` only when it is called. Tools that do not read as read-only need --allow-write.`],
+  };
+}
+
+/** A repo of several small scripts and no package manifest: each script is its own set of tools. */
+export async function scriptCollectionSurface(scripts: ScriptFile[], root: string, runtime: boolean): Promise<Surface> {
+  const tools: RepomcpTool[] = [];
+  const handlers: Record<string, ToolHandler> = {};
+  const notes: string[] = [];
+  for (const sc of scripts) {
+    let s: Surface | undefined;
+    if (sc.spec) s = staticScriptSurface(sc);
+    else if (runtime) s = await cliSurface(scriptCli(sc, root), root, scriptShim(sc));
+    if (!s) continue;
+    for (const t of s.tools) {
+      if (tools.some((x) => x.name === t.name)) continue;
+      tools.push({ ...t, description: `${t.description} [${sc.rel}]`.slice(0, 520) });
+      handlers[t.name] = s.handlers[t.name];
+    }
+  }
+  notes.push(`${scripts.length} scripts, each served as its own tool${scripts.some((s) => s.spec) ? "; options were read from their sources, nothing was run" : ""}. A tool starts its script only when it is called. Tools that do not read as read-only need --allow-write.`);
+  return { kind: "cli", source: "scripts", label: `${basename(root)} (${scripts.length} scripts)`, confidence: "medium", executable: tools.length > 0, tools, handlers, notes };
 }
 
 export const scriptCli = (s: ScriptFile, root: string): DeclaredCli => ({ bin: s.bin, ecosystem: "script", dir: root, manifest: s.file, install: [] });

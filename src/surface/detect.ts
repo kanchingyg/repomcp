@@ -1,14 +1,16 @@
 import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { cliSurface, findDeclaredClis, installCause, installCli, isToolDirBinary, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
+import { cliSurface, findDeclaredClis, installCause, installCli, HELPER_DIRS, isToolDirBinary, manifestAbout, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
 import { declaresMcp, mcpSurface, type McpLaunch, type McpMode } from "./mcp.js";
 import { MCP_NAME, claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
-import { findScripts, findTasks, scriptCli, scriptShim, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
+import { findScripts, findTasks, scriptCli, scriptCollectionSurface, scriptShim, staticScriptSurface, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
+import { staticForCli, toNodes } from "./static-opts.js";
+import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
 import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface, type StaticRoute } from "./routes.js";
-import { FIT_MIN, decide, readmeProse, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
+import { FIT_MIN, decide, readmeProse, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreScriptCollection, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
 import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
 
 export type DetectOptions = {
@@ -91,7 +93,7 @@ function scanSignals(root: string): Signals {
   return { uiFiles, uiDeps, libEntry, uiTop, codeFiles, monorepo };
 }
 
-type Entry = { cand: Candidate; spec?: OpenApiDoc; cli?: DeclaredCli; mcp?: McpMode; routes?: StaticRoute[]; pkg?: McpPackage; script?: ScriptFile; tasks?: TaskFile };
+type Entry = { cand: Candidate; spec?: OpenApiDoc; cli?: DeclaredCli; mcp?: McpMode; routes?: StaticRoute[]; pkg?: McpPackage; script?: ScriptFile; scripts?: ScriptFile[]; tasks?: TaskFile };
 
 const MAX_SKIPPED = 8;
 const kindOfCandidate = (k: SurfaceKind): RepoKind => (k === "mcp" ? "mcp" : k === "cli" ? "cli" : k === "library" ? "library" : "api");
@@ -136,6 +138,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   const declared = findDeclaredClis(root);
   const mcpPkgs = findMcpPackages(root);
   const pkgOf = (cli: DeclaredCli) => mcpPkgs.find((p) => p.dir === cli.dir && p.ecosystem === (cli.ecosystem === "node" ? "node" : cli.ecosystem === "python" ? "python" : ""));
+  const fewClis = declared.length >= 2 && declared.length <= 3 && declared.every((c) => !relative(root, c.dir).split(/[\\/]/).some((p) => HELPER_DIRS.has(p.toLowerCase())));
   const scoreClis = (f: Facts) => {
     for (let i = entries.length - 1; i >= 0; i--) if (entries[i].cli || entries[i].pkg) entries.splice(i, 1);
     for (const cli of declared) {
@@ -170,9 +173,14 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   const readmeAll = readmeText(root);
   const mentions = (w: string) => w.length > 2 && readmeAll.includes(w);
   const addSmall = () => {
-    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].script || entries[i].tasks) entries.splice(i, 1);
+    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].script || entries[i].scripts || entries[i].tasks) entries.splice(i, 1);
     const f = facts();
-    for (const sc of scripts) entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: sc.signals, mentioned: mentions(sc.rel) || mentions(sc.bin), scripts: scripts.length }, f), script: sc });
+    // Several scripts and no package manifest: a script collection, each script its own tool. Otherwise each script is a weak candidate on its own.
+    const members = scripts.filter((sc) => sc.spec || opts.install);
+    const manifest = ["package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "go.mod", "CMakeLists.txt"].some((m) => existsSync(join(root, m)));
+    if (members.length >= 2 && !manifest && !declared.length) {
+      entries.push({ cand: scoreScriptCollection({ count: members.length, mentioned: members.some((sc) => mentions(sc.rel) || mentions(sc.bin)), dirs: new Set(members.map((m) => dirname(m.rel))).size }, f), scripts: members });
+    } else for (const sc of scripts) entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: sc.signals, mentioned: mentions(sc.rel) || mentions(sc.bin), scripts: scripts.length }, f), script: sc });
     for (const tf of findTasks(root, declared.length > 0)) entries.push({ cand: scoreTasks({ runner: tf.runner, rel: tf.rel, count: tf.tasks.length, mentioned: tf.tasks.some((t) => mentions(`${tf.runner === "npm" ? "npm run" : tf.runner} ${t.name}`)) }, f), tasks: tf });
   };
   addSmall();
@@ -201,7 +209,8 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     } else {
       // Commands declared by one manifest are one product (black + blackd, http + httpie): only the best of them competes.
       const family = new Set<string>();
-      const compete = ranked.filter((e) => !e.cli || (!family.has(e.cli.manifest) && (family.add(e.cli.manifest), true)));
+      // A repo that declares only a few commands (two or three, none in a tooling folder) is one product: they do not compete, they are served together.
+      const compete = ranked.filter((e) => !e.cli || (!family.has(fewClis ? "*" : e.cli.manifest) && (family.add(fewClis ? "*" : e.cli.manifest), true)));
       const d = decide(compete.map((e) => e.cand));
       if (d.state === "clear") chosen = ranked.find((e) => e.cand === d.top);
       else if (d.state === "ambiguous") ambiguous = d.shortlist;
@@ -214,8 +223,12 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       break;
     }
     surfaces.length = 0;
-    const built = reuse.get(chosen) ?? (await buildSurface(chosen, root, opts, hints, opts.surface === "cli" || chosen.cand.kind === "mcp"));
-    reuse.set(chosen, built);
+    let built = reuse.get(chosen);
+    if (!built) {
+      built = await buildSurface(chosen, root, opts, hints, opts.surface === "cli" || chosen.cand.kind === "mcp");
+      reuse.set(chosen, built);
+      if (fewClis && chosen.cli && chosen.cand.kind === "cli" && !chosen.mcp && !chosen.pkg) await addSiblingClis(built.surface, chosen, entries, root, opts, hints);
+    }
     refineSurface(built.surface);
     surfaces.push(built.surface);
     if (built.surface.tools.length > 0) primary = built.surface;
@@ -274,7 +287,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   } else if (primary?.kind === "cli") {
     kind = "cli";
     fit = true;
-    reason = chosen?.tasks ? `Task runner: ${primary.tools.length} ${chosen.tasks.runner} tasks become tools.` : chosen?.script ? `Single script (${chosen.script.rel}) with ${primary.tools.length} commands.` : `Command-line tool with ${primary.tools.length} commands.`;
+    reason = chosen?.tasks ? `Task runner: ${primary.tools.length} ${chosen.tasks.runner} tasks become tools.` : chosen?.scripts ? `Script collection: ${chosen.scripts.length} scripts, ${primary.tools.length} tools.` : chosen?.script ? `Single script (${chosen.script.rel}) with ${primary.tools.length} commands.` : `Command-line tool with ${primary.tools.length} commands.`;
   } else if (ambiguous) {
     kind = kindOfCandidate(ambiguous[0].kind);
     fit = false;
@@ -313,16 +326,41 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   return { root, kind, fit, reason, surfaces, primary, skipped, hints, candidates: ranked.slice(0, 5).map((e) => e.cand), ambiguous: Boolean(ambiguous), ...(ambiguous ? { shortlist: ambiguous } : {}) };
 }
 
+/** The other commands the repo declares (there are only two or three): their tools join the main one's, each named after its command. */
+async function addSiblingClis(main: Surface, chosen: Entry, entries: Entry[], root: string, opts: DetectOptions, hints: string[]): Promise<void> {
+  const labels = [main.label];
+  for (const e of entries) {
+    if (!e.cli || e === chosen || e.cand.kind !== "cli" || e.mcp || e.pkg) continue;
+    const b = await buildSurface(e, root, opts, hints, false);
+    const fresh = b.surface.tools.filter((t) => !main.tools.some((x) => x.name === t.name));
+    if (!fresh.length) {
+      hints.push(`${e.cli.bin} is also declared but serves nothing yet: ${b.surface.notes[0] ?? "see its notes"}`);
+      continue;
+    }
+    for (const t of fresh) {
+      main.tools.push(t);
+      main.handlers[t.name] = b.surface.handlers[t.name];
+    }
+    labels.push(b.surface.label);
+    main.executable = main.executable || b.surface.executable;
+    main.notes.push(...b.surface.notes.filter((n) => !main.notes.includes(n)));
+  }
+  if (labels.length > 1) main.label = labels.join(" + ");
+}
+
 async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: string[], asCli: boolean): Promise<{ surface: Surface; ranBin: boolean }> {
   if (e.spec) return { surface: openApiSurface(e.spec, root, { baseUrl: opts.baseUrl, specUrl: opts.specUrl, fetchImpl: opts.fetchImpl }), ranBin: false };
   if (e.routes) return { surface: routesSurface(e.routes, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }), ranBin: false };
   if (e.tasks) return { surface: tasksSurface(e.tasks, root), ranBin: false };
+  if (e.scripts) return { surface: await scriptCollectionSurface(e.scripts, root, Boolean(opts.install)), ranBin: Boolean(opts.install) };
   if (e.script) {
     const sc = e.script;
+    // Options read from the source: nothing runs, so no --install is needed to list the tools.
+    if (sc.spec) return { surface: staticScriptSurface(sc), ranBin: false };
     const cli = scriptCli(sc, root);
-    // Asking a script for --help runs the repo's own code, so it waits for --install like every other build step.
+    // Without readable options the only way to learn them is to run the script with --help, which runs the repo's own code: it waits for --install.
     if (!opts.install) {
-      return { surface: { kind: "cli", source: sc.rel, label: `${sc.bin} (script)`, confidence: "medium", executable: false, tools: [], handlers: {}, notes: [`${sc.rel} looks like a command-line script (${sc.signals.join("; ")}). Rerun with --install: repomcp then runs \`${sc.interpreter} ${sc.rel} --help\` to read its options (this executes the repo's code).`] }, ranBin: false };
+      return { surface: { kind: "cli", source: sc.rel, label: `${sc.bin} (script)`, confidence: "medium", executable: false, tools: [], handlers: {}, notes: [`${sc.rel} looks like a command-line script (${sc.signals.join("; ")}) but its options could not be read from the source. Rerun with --install: repomcp then runs \`${sc.interpreter} ${sc.rel} --help\` to read them (this executes the repo's code).`] }, ranBin: false };
     }
     hints.push(`--install ran ${sc.rel} with --help (it executes the repo's own code). Only use it on repos you trust.`);
     const s = await cliSurface(cli, root, scriptShim(sc));
@@ -364,6 +402,23 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
   if (opts.install && !installed && bin && !s.tools.length) {
     install();
     if (bin) s = await run();
+  }
+  // Not installed and no install asked for: read the options from the sources. Nothing is built or run; a call needs the command on PATH (or --install).
+  if (!s.tools.length && !bin && !opts.install && !mcpMode) {
+    const spec = staticForCli(cli);
+    if (spec) {
+      const d = discoveryFromNodes(cli.bin, () => {
+        const b = trustedBinary(cli.bin, root);
+        if (!b) throw new Error(`${cli.bin} is not installed. Serve with --install (builds it from this repo: trusted repos only) or install it yourself: ${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}`);
+        return b;
+      }, toNodes(spec), { about: manifestAbout(cli.manifest) });
+      if (d.tools.length) {
+        return {
+          surface: { kind: "cli", source: where, label: `${cli.bin} (${cli.ecosystem} CLI)`, confidence: "medium", executable: true, tools: d.tools, handlers: d.handlers, notes: [`${cli.bin}: options were read from the source; nothing was built or run. A call needs ${cli.bin} on PATH: rerun with --install to build it from this repo (trusted repos only), or install it yourself. Tools that do not read as read-only need --allow-write.`] },
+          ranBin: false,
+        };
+      }
+    }
   }
   if (!s.tools.length && !bin) s.notes.push(installFailed ? "The install failed (see the hint above), so nothing is served." : "Not installed, so nothing is served. Rerun with --install (runs the repo's build code), or install it first.");
   return { surface: s, ranBin: Boolean(bin) };

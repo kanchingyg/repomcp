@@ -247,6 +247,23 @@ export function scoreScript(c: ScriptInfo, f: Facts): Candidate {
   return { kind: "cli", source: parts.join("/") || c.bin, score: clamp(score), signals: sig, choose: "--surface cli" };
 }
 
+export type ScriptCollectionInfo = { count: number; mentioned: boolean; dirs: number };
+
+/** Several small scripts and no package manifest: the repo is a box of tools, each script is one of them. */
+export function scoreScriptCollection(c: ScriptCollectionInfo, f: Facts): Candidate {
+  const sig = [`${c.count} scripts with command-line options, no package manifest`];
+  let score = 55;
+  if (c.mentioned) { score += 8; sig.push("the README shows them"); }
+  if (f.codeFiles <= 12) { score += 10; sig.push("small repo: the scripts are the project"); }
+  else if (f.codeFiles > 40) { score -= 30; sig.push("big project: scripts are helpers"); }
+  else if (f.codeFiles > 20) { score -= 12; }
+  if (c.count > 12) { score -= 10; sig.push("many scripts"); }
+  if (f.purposes.has("tutorial")) { score -= 25; sig.push("README reads as a tutorial/course/template"); }
+  if (f.purposes.has("framework") && !f.purposes.has("cli")) { score -= 15; sig.push("README describes a framework/library"); }
+  if (f.isApp) { score -= 20; sig.push("GUI app"); }
+  return { kind: "cli", source: `${c.count} scripts`, score: clamp(score), signals: sig, choose: "--surface cli" };
+}
+
 export type TasksInfo = { runner: string; rel: string; count: number; mentioned: boolean };
 
 /** Makefile / justfile / package.json scripts used as a tool box: only worth serving when the repo is small or says so. */

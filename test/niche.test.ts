@@ -15,18 +15,22 @@ function repo(files: Record<string, string>, exec: string[] = []): string {
 }
 
 describe("single-purpose repos", () => {
-  it("serves a lone argparse script after --install, and says what it needs before", async () => {
+  it("serves a lone argparse script without --install: its options are read from the source", async () => {
     const dir = repo({
       "steam_done.py": 'import argparse\ndef main():\n    p = argparse.ArgumentParser(description="Is the download done")\n    p.add_argument("appid", help="app id")\n    p.parse_args()\nif __name__ == "__main__":\n    main()\n',
       "README.md": "# steam-done\nChecks if a Steam download finished.\n",
     });
-    const before = await detectRepo(dir);
-    expect(before.kind).toBe("cli");
-    expect(before.fit).toBe(false);
-    expect(before.hints.join(" ")).toMatch(/--install/);
-    const v = await detectRepo(dir, { install: true });
+    const v = await detectRepo(dir);
+    expect(v.kind).toBe("cli");
     expect(v.fit).toBe(true);
     expect(v.primary?.tools.length).toBeGreaterThan(0);
+  });
+
+  it("a script whose options cannot be read statically still waits for --install and says why", async () => {
+    const dir = repo({ "odd.py": 'import sys\nif "--help" in sys.argv:\n    print("usage")\nelse:\n    import argparse\n    p = argparse.ArgumentParser()\n    exec("p.add_argument(\'--x\')")\n    p.parse_args()\nif __name__ == "__main__":\n    pass\n' });
+    const before = await detectRepo(dir);
+    expect(before.fit).toBe(false);
+    expect(before.hints.join(" ")).toMatch(/--install/);
   });
 
   it("serves a status-checker script as read-only when its own help says it only reports", async () => {
