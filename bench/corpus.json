@@ -882,5 +882,25 @@
    0
   ],
   "fresh": true
- }
+ },
+  {"name": "ifixai", "repo": "ifixai-ai/iFixAi", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "61e1778d1d153cc224d5cee6aeb9963d1d8e1363", "fresh2": true},
+  {"name": "chalk", "repo": "chalk/chalk", "kind": "library", "fit": false, "tools": [0, 0], "sha": "72110019e147683f60e13fa0ff5c14a0c27cd9fe", "fresh2": true},
+  {"name": "postiz", "repo": "gitroomhq/postiz-app", "kind": "app", "fit": false, "tools": [0, 0], "sha": "b4b7d80fe2d9bcb72fc6465af070c084d038ec96", "fresh2": true},
+  {"name": "herdr", "repo": "herdrdev/herdr", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "e8d7d9705a7a2c89cef4dd42079379f05685af87", "fresh2": true},
+  {"name": "bubbletea", "repo": "charmbracelet/bubbletea", "kind": "library", "fit": false, "tools": [0, 0], "sha": "f1c10be822359ffdfe10c369bd33caaad9dbb0d4", "fresh2": true},
+  {"name": "integuru", "repo": "Integuru-AI/Integuru", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "b063940a23deb9ac4d4ca4452731bc479b688f87", "fresh2": true},
+  {"name": "rapidoc", "repo": "rapi-doc/RapiDoc", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "797ab98fbebf39287e48f02f2a87bd4cf7b0118e", "fresh2": true},
+  {"name": "openapi-typescript", "repo": "openapi-ts/openapi-typescript", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "7e922d10e2972f101bae2e9bf6128a1b4a1a7157", "fresh2": true},
+  {"name": "rustmailer", "repo": "rustmailer/rustmailer", "kind": "app", "fit": false, "tools": [0, 0], "sha": "69a3d7b48ede67c05230f248870add928536a0c7", "fresh2": true},
+  {"name": "go-restful", "repo": "emicklei/go-restful", "kind": "library", "fit": false, "tools": [0, 0], "sha": "8b4894ea33dcc5a7e032c859aac83c73ada31e02", "fresh2": true},
+  {"name": "maxkb", "repo": "1Panel-dev/MaxKB", "kind": "app", "fit": false, "tools": [0, 0], "sha": "8a8e0544f82a2f5e222a65c985761933fefd53a1", "fresh2": true},
+  {"name": "dsh-ig5", "repo": "Minglink/dsh-infinite-gen-5", "kind": "mcp", "fit": true, "tools": [3, 100], "smoke": null, "why": "no smoke: tools need reverse-engineering targets and host tools", "sha": "1c0234645828be26688234f4d988770378aa9412", "fresh2": true},
+  {"name": "trendradar", "repo": "sansan0/TrendRadar", "kind": "mcp", "fit": true, "tools": [3, 100], "smoke": null, "why": "no smoke: tools read the project's own crawled news data", "sha": "02a448c20f7bb029b68781bbc66396110a6ec9b9", "fresh2": true},
+  {"name": "rust-sdk", "repo": "modelcontextprotocol/rust-sdk", "kind": "library", "fit": false, "tools": [0, 0], "sha": "372577232ebb7402d6de132cb3c8e26a7f5cf483", "fresh2": true},
+  {"name": "whodb", "repo": "clidey/whodb", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "285715f22af7f7fe6f5e4a7e5f4ce173d544a4d7", "fresh2": true},
+  {"name": "flask-appbuilder", "repo": "dpgaspar/Flask-AppBuilder", "kind": "library", "fit": false, "tools": [0, 0], "sha": "7c0f7ccae1afc300f12144c9df9eddfb1df2f775", "fresh2": true},
+  {"name": "nodejs-basics", "repo": "learning-zone/nodejs-basics", "kind": "library", "fit": false, "tools": [0, 0], "sha": "e9d75cf9f087e5cdadf52f1fbd6219e554de72ab", "fresh2": true},
+  {"name": "mockoon", "repo": "mockoon/mockoon", "kind": "cli", "fit": true, "tools": [1, 80], "smoke": {"tool": "@readonly", "args": {}, "expect": "\\S"}, "real": {"args": {}, "expect": "\\S"}, "sha": "38bde20072630572bed4dfa377086b8155fddc05", "fresh2": true},
+  {"name": "hyscribe", "repo": "hyscaler/HyScribe", "kind": "app", "fit": false, "tools": [0, 0], "sha": "2a97b5bdf0d9865176d494d350c92c04ae5a43b6", "fresh2": true},
+  {"name": "gofr", "repo": "gofr-dev/gofr", "kind": "library", "fit": false, "tools": [0, 0], "sha": "1d623b12d720121467f0493a719346ed782ab95a", "fresh2": true}
 ]

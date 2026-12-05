@@ -7,7 +7,9 @@
 ```
 node bench/eval.mjs --external                 # the 30 tuning repos
 HOLDOUT=1 node bench/eval.mjs --external       # 11 repos that were never looked at while fixing (first round)
-FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, labelled before the first run, never tuned on
+FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, labelled before the first run, tuned on after one look (fresh1)
+FRESH2=1 node bench/eval.mjs --external        # 20 repos picked by bench/fresh2-select.sh (a fixed written rule), labelled before the first run, run once
+
 node bench/eval.mjs --external petstore black  # some by name
 OUT=/path/base node bench/eval.mjs --external  # also writes base.json and base.md
 ```
