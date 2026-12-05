@@ -97,6 +97,11 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)" });
       continue;
     }
+    // One CLI is served; crawling every other bin of the repo (helper scripts, tools) only costs time. A native MCP server is still looked at.
+    if (surfaces.some((s) => (s.kind === "cli" || s.kind === "mcp") && s.tools.length) && !declaresMcp(cli.dir, cli.bin)) {
+      skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "another CLI of this repo is served first (use --path to serve this one)" });
+      continue;
+    }
     let bin = trustedBinary(cli.bin, root);
     if (!bin && opts.install) {
       hints.push(`--install ran the repo's own build code for ${cli.bin} (${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}). Only use it on repos you trust.`);

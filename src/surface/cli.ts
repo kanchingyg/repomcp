@@ -140,8 +140,11 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
         /* bad json */
       }
     } else if (name === "Cargo.toml") {
-      const bins = [...text.matchAll(/\[\[bin\]\][^[]*?name\s*=\s*"([^"]+)"/g)].map((m) => m[1]);
-      const pkgName = /\[package\][^[]*?name\s*=\s*"([^"]+)"/.exec(text)?.[1];
+      // Sections end at the next header line; a `[` inside a value (authors = ["x"]) must not end one.
+      const sections = text.split(/^(?=\[)/m);
+      const nameIn = (sec: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(sec)?.[1];
+      const bins = sections.filter((x) => /^\[\[bin\]\]/.test(x)).map(nameIn).filter((n): n is string => Boolean(n));
+      const pkgName = nameIn(sections.find((x) => /^\[package\]/.test(x)) ?? "");
       if (!bins.length && pkgName && existsSync(join(dir, "src", "main.rs"))) bins.push(pkgName);
       for (const bin of bins) out.push({ bin, ecosystem: "rust", dir, manifest: file, install: ["cargo", "install", "--path", rel] });
     } else if (name === "go.mod") {
@@ -153,7 +156,8 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
     }
   }
   // A Go or Rust CLI often has an npm wrapper of the same name: one command, the native one first.
-  return out.filter((c, i) => SAFE_BIN.test(c.bin) && out.findIndex((o) => o.bin === c.bin) === i);
+  const depth = (c: DeclaredCli) => relative(root, c.dir).split(/[\\/]/).filter(Boolean).length;
+  return out.filter((c, i) => SAFE_BIN.test(c.bin) && out.findIndex((o) => o.bin === c.bin) === i).sort((a, b) => depth(a) - depth(b));
 }
 
 /** A bin name is a bare command name. Anything with path characters could point at a file the repo ships. */

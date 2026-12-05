@@ -47,6 +47,13 @@ describe("declared CLIs", () => {
         writeFileSync(join(d, "fuzz", "Cargo.toml"), '[package]\nname = "fuzz"\n');
         expect(findDeclaredClis(d).map((c) => c.bin)).toEqual(["tool"]);
     });
+    it("reads a Cargo bin name even when authors holds brackets, and serves one CLI per repo", () => {
+        const d = tmp();
+        writeFileSync(join(d, "Cargo.toml"), '[package]\nname = "hf"\nauthors = ["A <a@b.c>"]\nversion = "1"\n\n[dependencies]\nx = "1"\n');
+        mkdirSync(join(d, "src"));
+        writeFileSync(join(d, "src", "main.rs"), "fn main() {}");
+        expect(findDeclaredClis(d).map((c) => c.bin)).toEqual(["hf"]);
+    });
     it("names a Go binary without the major-version suffix and ignores gin web servers", () => {
         expect(goBinName("github.com/mikefarah/yq/v4")).toBe("yq");
         expect(goBinName("github.com/FiloSottile/age")).toBe("age");
