@@ -6,13 +6,16 @@ export type FoundRoute = { method: string; path: string; file: string };
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git", "coverage", "build", ".next", "vendor", ".venv", "venv", "target", "__pycache__"]);
 const MAX_FILES = 4000;
 const MAX_FILE_BYTES = 1024 * 1024;
-const CODE = /\.(ts|tsx|js|jsx|mjs|mts|py)$/i;
+const CODE = /\.(ts|tsx|js|jsx|mjs|mts|py|go)$/i;
 const METHODS = "get|post|put|patch|delete";
 
 const NAMED_RECEIVER = new RegExp(`(?:^|[^\\w])(?:app|router|api|server|fastify)\\.(${METHODS}|all)\\s*\\(\\s*['"\`](\\/[^'"\`]*)['"\`]`, "gim");
 const ANY_RECEIVER = new RegExp(`(?:^|[^\\w.@])\\w+\\.(${METHODS})\\s*\\(\\s*['"\`](\\/[^'"\`\\s]*)['"\`]`, "gm");
 const DECORATOR = new RegExp(`@\\w+\\.(${METHODS})\\s*\\(\\s*['"](\\/[^'"]*)['"]`, "gm");
 const FLASK = /@\w+\.route\s*\(\s*['"](\/[^'"]*)['"](?:\s*,\s*methods\s*=\s*[[(]([^\])]*)[\])])?/gm;
+// gin, echo and fiber (`r.GET("/x", h)`), chi (`r.Get`), gorilla and net/http (`HandleFunc`)
+const GO_ROUTE = /\b\w+\.(GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete)\(\s*"(\/[^"]*)"/g;
+const GO_WEB = /gin-gonic\/gin|labstack\/echo|gofiber\/fiber|go-chi\/chi|gorilla\/mux/;
 const ROUTER_LIB = /\b(express|hono|fastify|koa|koa-router|itty-router|elysia|flask|fastapi|starlette|aiohttp|sanic|bottle)\b/i;
 
 /** Sample code in comments and docstrings is not a route. */
@@ -45,6 +48,7 @@ export function scanSource(rawText: string): { method: string; path: string }[] 
     for (const x of m === "ALL" ? ["GET", "POST", "PUT", "PATCH", "DELETE"] : [m]) out.push({ method: x, path });
   };
   for (const m of text.matchAll(NAMED_RECEIVER)) add(m[1], (m[0].startsWith("@") ? prefix : "") + m[2]);
+  if (GO_WEB.test(text)) for (const m of text.matchAll(GO_ROUTE)) add(m[1], m[2].replace(/:(\w+)/g, "{$1}"));
   if (ROUTER_LIB.test(text)) {
     for (const m of text.matchAll(ANY_RECEIVER)) add(m[1], m[2]);
     for (const m of text.matchAll(DECORATOR)) add(m[1], prefix + m[2]);

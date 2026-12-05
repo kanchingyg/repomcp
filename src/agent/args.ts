@@ -13,6 +13,7 @@ export const VALUE_FLAGS = new Set([
   "--max-tools",
   "--target",
   "--depth",
+  "--budget",
   "--port",
   "--host",
   "--token",

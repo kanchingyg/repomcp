@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { guardMutatingTool, redactSecrets, setGuards } from "../bridge.js";
 import { findSpecFiles } from "../surface/openapi.js";
-import { buildToolset, detectGuarded, serve, serveHttp, verdictReport, type ServeOptions } from "../surface/serve.js";
+import { buildToolset, detectGuarded, parseBudget, serve, serveHttp, verdictReport, type ServeOptions } from "../surface/serve.js";
 import type { SurfaceKind, Verdict } from "../surface/types.js";
 import { HARNESSES, nameFromTarget, planAdd, planRemote, snippet, writeConfig, type Harness } from "./add.js";
 import { flagBool, flagList, flagStr, parseArgs, type ParsedArgs } from "./args.js";
@@ -30,6 +30,7 @@ export const USAGE = `repomcp: turn any repo's API, spec or CLI into tools for a
 <target>   path | github:owner/repo | owner/repo | https URL of an OpenAPI spec
 Output     terse text by default; --json = full JSON; --raw = untouched upstream body (call)
 Choose     --surface openapi|cli|routes  --spec <file>  --path <subdir>  --base-url <url>
+Context    --budget <tokens> (or REPOMCP_BUDGET): shrink tools/list + instructions to fit, e.g. --budget 8000
 Safety     writes are off unless --allow-write; --dry-run; --refresh re-fetches a remote target
            --install runs the repo's own build code (uv/npm/cargo/go): only on repos you trust
            API calls stay on the API's own host and never reach private/metadata addresses unless --allow-private;
@@ -55,6 +56,7 @@ function serveOptions(p: ParsedArgs): ServeOptions {
     dryRun: flagBool(p, "--dry-run"),
     allowPrivate: flagBool(p, "--allow-private"),
     trustSpecServers: flagBool(p, "--trust-spec-servers"),
+    budget: parseBudget(flagStr(p, "--budget") ?? process.env.REPOMCP_BUDGET),
     include: flagList(p, "--include"),
     exclude: flagList(p, "--exclude"),
   };

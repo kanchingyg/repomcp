@@ -43,6 +43,13 @@ export function childEnv(): NodeJS.ProcessEnv {
   return { ...Object.fromEntries(keep.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), NO_COLOR: "1" };
 }
 
+/** Environment for a package manager: the minimal one plus proxy, CA and registry settings, never credentials. */
+export function installEnv(): NodeJS.ProcessEnv {
+  const net = /^(https?_proxy|all_proxy|no_proxy|ssl_cert_(file|dir)|requests_ca_bundle|curl_ca_bundle|node_extra_ca_certs|npm_config_\w+|uv_\w+|pip_\w+|cargo_\w+|rustup_\w+|go(proxy|sumdb|nosumdb|flags|path|cache|bin))$/i;
+  const secret = /token|auth|password|secret|key|cookie/i;
+  return { ...childEnv(), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => net.test(k) && !secret.test(k))) };
+}
+
 /** Environment for running a crawled tool: the operator's own, minus repomcp's settings. */
 export function runEnv(): NodeJS.ProcessEnv {
   return { NO_COLOR: "1", ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("REPOMCP_"))) };
@@ -233,10 +240,17 @@ export function parseHelpText(help: string): ParsedHelp {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-    if (!summary && /[a-z]{3,}.* .*[a-z]{3,}/i.test(trimmed) && !/^usage:?/i.test(trimmed) && !/^options?:/i.test(trimmed) && !/<[^>]*@[^>]*>|^[\w.-]+ v?\d[\w.+-]*$/.test(trimmed)) {
+    if (!summary && /[a-z]{3,}.* .*[a-z]{3,}/i.test(trimmed) && !/^usage:?/i.test(trimmed) && !/^options?:|^positional arguments:|^[-{]/i.test(trimmed) && !/<[^>]*@[^>]*>|^[\w.-]+ v?\d[\w.+-]*$/.test(trimmed)) {
       const para = [trimmed];
       for (let j = i + 1; j < lines.length && lines[j].trim(); j++) para.push(lines[j].trim());
       summary = para.join(" ");
+    }
+
+    // argparse lists its subcommands as a bare `{run,install,...}` line under "positional arguments".
+    const choices = /^\{([\w:.-]+(?:,[\w:.-]+)+)\}$/.exec(trimmed);
+    if (choices && !/^usage:/i.test(lines[i - 1]?.trim() ?? "")) {
+      for (const name of choices[1].split(",")) if (!seenSub.has(name)) (seenSub.add(name), subcommands.push(name));
+      continue;
     }
 
     if (!/^\s/.test(line) && /^[\w ]*commands?:?$/i.test(trimmed) || /^available commands/i.test(trimmed)) {
@@ -316,7 +330,7 @@ export function parseHelpText(help: string): ParsedHelp {
           continue;
         }
         if (/^(options?|flags?|arguments?|commands?|\[options\]|\[flags\])$/i.test(tok)) break;
-        if (tok.startsWith("-")) continue;
+        if (tok.startsWith("-") || tok.startsWith("{") || tok.startsWith("[-")) continue;
         let optional = false;
         let label = tok;
         if (label.startsWith("[") && label.endsWith("]")) {
@@ -450,6 +464,25 @@ const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", 
 /** Flags that make an otherwise read-only command write. They are left out of a read-only tool's schema. */
 const WRITE_FLAGS = /^(apply|undo|write|yes|force|overwrite|in_place|delete|remove|update|install)$/;
 const NEVER_READ_ONLY = new Set(["bash", "sh", "zsh", "dash", "env", "xargs", "sed", "awk", "find", "chmod", "chown", "tee", "dd", "python", "python3", "node", "perl", "ruby", "git", "ssh", "curl", "wget"]);
+
+/** Flags that make a search/filter program write, run another program or open a port. Left out of a single command that is served read-only. */
+const FILTER_UNSAFE_FLAGS = /^(exec|exec_batch|execute|pre|pre_glob|delete|rm|in_place|inplace|write|output|out|force|overwrite|install|upgrade|kill|edit|fix|apply|commit|push|publish|deploy|serve|listen|daemon|watch|clean|prune|update|yes|undo|remove|unsafe\w*)$/;
+const FILTER_WORDS = /\b(search(?:es)?|find|grep|list|show|print|display|query|inspect|lint|check|validate|diff|count|extract|parse|process(?:or)?|filter|transform|select|template|render|convert)\b/i;
+const NOT_FILTER_WORDS = /\b(server|serve|daemon|watch|deploy|install|publish|build|migrate|delete|remove|create|init|generate|edit|upload|sync|run|execute)\b/i;
+/** A flag that turns a writing command into a preview, in order of preference. */
+const PREVIEW_FLAGS = ["dry_run", "dryrun", "check", "diff"];
+
+/**
+ * A command with no subcommands is one tool that can do anything. It is served read-only only when its own help gives evidence:
+ * a dry-run/check flag (always passed, never an argument), or a search/filter purpose with no server/build/install wording
+ * (then the flags that write or exec are removed). Anything else stays a write tool.
+ */
+export function singleCommandSafety(parsed: ParsedHelp, purpose: string): { force: Record<string, unknown>; flags: ParsedCliFlag[]; hidden: ParsedCliFlag[] } | undefined {
+  const preview = PREVIEW_FLAGS.map((n) => parsed.flags.find((f) => f.name === n && !f.takesValue)).find(Boolean);
+  if (preview) return { force: { [preview.name]: true }, hidden: [preview], flags: parsed.flags.filter((f) => f !== preview && !FILTER_UNSAFE_FLAGS.test(f.name) && !WRITE_FLAGS.test(f.name)) };
+  if (FILTER_WORDS.test(purpose) && !NOT_FILTER_WORDS.test(purpose)) return { force: {}, hidden: [], flags: parsed.flags.filter((f) => !FILTER_UNSAFE_FLAGS.test(f.name) && !WRITE_FLAGS.test(f.name)) };
+  return undefined;
+}
 
 export function suggestsMutating(path: string[], binary = ""): boolean {
   const bin = binary.split(/[/\\]/).pop() ?? "";
@@ -670,14 +703,30 @@ export async function crawlCliBinary(
     (n) => n.path.length > 0 || n.parsed.subcommands.length === 0,
   );
 
-  for (const node of toolNodes) {
-    const mutates = suggestsMutating(node.path, resolvedBinary);
+  for (let node of toolNodes) {
+    // argparse and click repeat the subcommand word in its own usage line; it is the tool's name, not an argument.
+    const pathNames = node.path.map((w) => w.toLowerCase().replace(/[^a-z0-9]+/g, "_"));
+    if (pathNames.length) node = { ...node, parsed: { ...node.parsed, positionals: node.parsed.positionals.filter((p) => !pathNames.includes(p.name)) } };
+    let mutates = suggestsMutating(node.path, resolvedBinary);
     // A read-only tool drops the flags that would make it write.
-    const parsed = mutates ? node.parsed : { ...node.parsed, flags: node.parsed.flags.filter((f) => !WRITE_FLAGS.test(f.name)) };
+    let parsed = mutates ? node.parsed : { ...node.parsed, flags: node.parsed.flags.filter((f) => !WRITE_FLAGS.test(f.name)) };
+    let force: Record<string, unknown> = {};
+    let runParsed = parsed;
+    if (mutates && node.path.length === 0 && !NEVER_READ_ONLY.has((resolvedBinary.split(/[/\\]/).pop() ?? ""))) {
+      const safe = singleCommandSafety(node.parsed, [opts?.about, node.parsed.summary, node.usage].filter(Boolean).join(" "));
+      if (safe) {
+        mutates = false;
+        force = safe.force;
+        parsed = { ...node.parsed, flags: safe.flags };
+        runParsed = { ...node.parsed, flags: [...safe.flags, ...safe.hidden] };
+      }
+    }
     const tool = makeTool(resolvedBinary, { ...node, parsed }, mutates, opts?.about);
+    if (Object.keys(force).length) tool.description += ` (read-only: always runs with --${Object.keys(force)[0].replace(/_/g, "-")})`;
     if (tools.some((t) => t.name === tool.name)) continue;
     tools.push(tool);
-    handlers[tool.name] = makeHandler(resolvedBinary, node.path, parsed, timeoutMs);
+    const run = makeHandler(resolvedBinary, node.path, runParsed, timeoutMs);
+    handlers[tool.name] = Object.keys(force).length ? (args) => run({ ...args, ...force }) : run;
   }
 
   return { tools, handlers };

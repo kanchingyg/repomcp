@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { childEnv, crawlCliBinary } from "../adapters/cli-crawler.js";
+import { childEnv, crawlCliBinary, installEnv, runBinaryAsync, stripAnsi } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
 
 export type DeclaredCli = {
@@ -17,7 +17,7 @@ export type DeclaredCli = {
   prepare?: string[][];
 };
 
-const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", ".wrangler", "__pycache__", "tests", "test", "examples", "fixtures"]);
+const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", ".wrangler", "__pycache__", "tests", "test", "examples", "example", "fixtures", "fuzz", "testing", "testdata", "benches", "bench", "benchmarks", "docs", "scripts", "e2e"]);
 
 function manifests(root: string, depth = 3): string[] {
   const out: string[] = [];
@@ -31,7 +31,7 @@ function manifests(root: string, depth = 3): string[] {
     for (const e of entries) {
       if (SKIP.has(e) || e.startsWith(".")) continue;
       const abs = join(dir, e);
-      if (["pyproject.toml", "package.json", "Cargo.toml", "go.mod"].includes(e)) {
+      if (["pyproject.toml", "setup.cfg", "setup.py", "package.json", "Cargo.toml", "go.mod"].includes(e)) {
         if (lstatSync(abs).isFile()) out.push(abs);
       }
       else if (d > 0) {
@@ -69,10 +69,43 @@ export function tomlTableKeys(text: string, table: string): string[] {
   return [...new Set(keys)];
 }
 
-/** A Go main package: any non-test .go file declaring `package main` (the entry is often named after the command, not main.go). */
+/** Command names a setuptools project declares: `console_scripts` in setup.cfg or setup.py. Aliases that point at the same function count once. */
+export function consoleScripts(text: string, cfg: boolean): string[] {
+  let lines: string[] = [];
+  if (cfg) {
+    const m = /^\[options\.entry_points\][^[]*?^\s*console_scripts\s*=([^[]*)/ms.exec(text);
+    lines = (m?.[1] ?? "").split(/\r?\n/);
+  } else {
+    const m = /console_scripts["']\s*:\s*\[([^\]]*)\]/s.exec(text);
+    lines = [...(m?.[1] ?? "").matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of lines) {
+    const e = /^\s*([\w.-]+)\s*=\s*([\w.:]+)/.exec(l);
+    if (e && !seen.has(e[2])) {
+      seen.add(e[2]);
+      out.push(e[1]);
+    }
+  }
+  return out;
+}
+
+/** `go install` names the binary after the module path, minus a trailing major-version element (`github.com/x/yq/v4` gives `yq`). */
+export function goBinName(mod: string): string {
+  const parts = mod.split("/");
+  return /^v\d+$/.test(parts[parts.length - 1]) && parts.length > 1 ? parts[parts.length - 2] : parts[parts.length - 1];
+}
+
+/** A Go main package: any non-test .go file declaring `package main` (the entry is often named after the command, not main.go). A web server built on gin/echo/fiber/chi is an API, not a CLI. */
 function isGoMain(dir: string): boolean {
   try {
-    return readdirSync(dir).some((f) => f.endsWith(".go") && !f.endsWith("_test.go") && /^package main\b/m.test(readFileSync(join(dir, f), "utf8").slice(0, 4096)));
+    const mains = readdirSync(dir)
+      .filter((f) => f.endsWith(".go") && !f.endsWith("_test.go"))
+      .map((f) => readFileSync(join(dir, f), "utf8").slice(0, 4096))
+      .filter((head) => /^package main\b/m.test(head));
+    const web = mains.some((h) => /gin-gonic\/gin|labstack\/echo|gofiber\/fiber|go-chi\/chi|gorilla\/mux/.test(h));
+    return mains.length > 0 && !(web && !mains.some((h) => /spf13\/cobra|urfave\/cli|alecthomas\/kong/.test(h)));
   } catch {
     return false;
   }
@@ -90,8 +123,8 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       continue;
     }
     const name = basename(file);
-    if (name === "pyproject.toml") {
-      const bins = [...tomlTableKeys(text, "project.scripts"), ...tomlTableKeys(text, "tool.poetry.scripts")];
+    if (name === "pyproject.toml" || name === "setup.cfg" || name === "setup.py") {
+      const bins = name === "pyproject.toml" ? [...tomlTableKeys(text, "project.scripts"), ...tomlTableKeys(text, "tool.poetry.scripts")] : consoleScripts(text, name === "setup.cfg");
       for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", asRelPath(rel)] });
     } else if (name === "package.json") {
       try {
@@ -99,7 +132,9 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
         const bins = typeof pkg.bin === "string" ? [basename(pkg.name ?? "cli")] : Object.keys(pkg.bin ?? {});
         const targets = typeof pkg.bin === "string" ? [pkg.bin] : Object.values(pkg.bin ?? {});
         const unbuilt = Boolean(pkg.scripts?.build) && targets.some((t) => !existsSync(join(dir, t)));
-        const prepare = unbuilt ? [["npm", "install", "--ignore-scripts"], ["npm", "run", "build"]] : undefined;
+        // A pnpm workspace (catalog:/workspace: dependencies) cannot be installed by npm.
+        const pm = existsSync(join(dirname(file), "pnpm-lock.yaml")) || existsSync(join(root, "pnpm-lock.yaml")) ? ["npx", "-y", "pnpm"] : ["npm"];
+        const prepare = unbuilt ? [[...pm, "install", "--ignore-scripts"], [...pm, "run", "build"]] : undefined;
         for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)], prepare });
       } catch {
         /* bad json */
@@ -113,7 +148,7 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       const mod = /^module\s+(\S+)/m.exec(text)?.[1];
       const cmdDir = join(dir, "cmd");
       const cmds = existsSync(cmdDir) ? readdirSync(cmdDir).filter((c) => isGoMain(join(cmdDir, c))) : [];
-      if (!cmds.length && mod && isGoMain(dir)) cmds.push(basename(mod));
+      if (!cmds.length && mod && isGoMain(dir)) cmds.push(goBinName(mod));
       for (const bin of cmds) out.push({ bin, ecosystem: "go", dir, manifest: file, install: ["go", "install", `./${relative(root, existsSync(join(cmdDir, bin)) ? join(cmdDir, bin) : dir) || "."}`] });
     }
   }
@@ -155,7 +190,7 @@ export function installCli(cli: DeclaredCli, root: string): { ok: boolean; outpu
   let output = "";
   const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, root]];
   for (const [[cmd, ...args], cwd] of steps) {
-    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: childEnv() });
+    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: installEnv() });
     output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000);
     if (r.status !== 0) return { ok: false, output };
   }
@@ -190,6 +225,23 @@ export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surfac
     };
   }
   const d = await crawlCliBinary(bin, { depth: 2, trusted: true, about: manifestAbout(cli.manifest) });
+  // When every command writes, the agent would see nothing. One read-only tool shows the usage text so it can tell the user what to allow.
+  if (d.tools.length && d.tools.every((t) => t.mutates)) {
+    const name = `${cli.bin.replace(/[^A-Za-z0-9]+/g, "_")}_usage`;
+    d.tools.push({
+      name,
+      description: `Show the usage text of ${cli.bin}, or of one subcommand (read-only)`,
+      inputSchema: { type: "object", properties: { command: { type: "string", description: "subcommand path, e.g. 'remote add'; empty for the top level" } } },
+      mutates: false,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    });
+    d.handlers[name] = async (args) => {
+      const path = String(args.command ?? "").trim().split(/\s+/).filter(Boolean);
+      if (path.some((p) => !/^[A-Za-z0-9][\w.:-]*$/.test(p))) throw new Error("command must be plain subcommand words");
+      const r = await runBinaryAsync(bin, [...path, "--help"], 15_000);
+      return stripAnsi(`${r.stdout}${r.stderr}`).trim() || "(no output)";
+    };
+  }
   return {
     kind: "cli",
     source,

@@ -71,6 +71,17 @@ claude mcp add petstore -- npx -y @kanchingyg/repomcp serve github:swagger-api/s
 
 Secrets are never written. Config files get env references (`${REPOMCP_AUTH}`, `${env:REPOMCP_AUTH}`, `{env:...}`) or a visible `<PLACEHOLDER>` for clients that cannot expand variables; set the value yourself. The server tells the agent what the tools are for (MCP `instructions`), hides state-changing tools until you pass `--allow-write`, and with more than 60 tools lists a few plus `search_tools`, `describe_tool`, `call_tool`. Logs go to stderr only.
 
+## Small context windows
+
+Some models take only about 8k tokens of prompt. `--budget 8000` (or `REPOMCP_BUDGET=8000`) makes the server pick the richest listing whose `tools/list` plus instructions fit, estimated at 3.5 characters per token:
+
+1. everything as usual;
+2. **terse**: every tool, one short sentence, argument types only (`describe_tool` gives the full schema);
+3. **top**: the simplest N tools plus `search_tools`, `describe_tool`, `call_tool`;
+4. **meta**: only those three.
+
+Every tool stays callable by name through `call_tool`, write tools stay hidden without `--allow-write`, and the instructions say which tier you got. Reply truncation shrinks with the budget (at most half of it). The budget is a flag, so it goes into the client config: `repomcp add <target> --budget 8000 --for cursor`. MCP's handshake carries no model identity, so nothing is guessed from the client name.
+
 ## Remote use (self-host)
 
 repomcp is open source and has no hosted service. To use it from another machine, run it on a box you own, or on your own cloud account, and point the client at its URL.
@@ -111,6 +122,7 @@ Every API call a served tool makes goes through one guarded fetch:
 | `--path <subdir>` | look in a subdirectory only |
 | `--base-url <url>` | API server when the spec has none (or `REPOMCP_BASE_URL`) |
 | `--include` / `--exclude 'glob,glob'` | filter tools by name |
+| `--budget <tokens>` | context budget for `tools/list` + instructions (or `REPOMCP_BUDGET`); see below |
 | `--allow-write` / `--dry-run` | expose state-changing tools / do not execute them |
 | `--install` | install a declared CLI that is not on PATH (uv, npm, cargo, go). This runs the repo's own build code: trusted repos only |
 | `--allow-private` / `--trust-spec-servers` | let calls reach private addresses / send credentials to the host the spec names |

@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
@@ -56,8 +56,10 @@ const METHODS = ["get", "put", "post", "delete", "patch", "head", "options"];
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", ".wrangler", "vendor", ".venv", "venv", "__pycache__", "target"]);
 const SPEC_NAME = /^(openapi|swagger|api-?spec|api)([.-][\w.-]*)?\.(json|ya?ml)$/i;
 const MAX_FILES = 6000;
-const MAX_SPEC_BYTES = 8 * 1024 * 1024;
-const MAX_SNIFF_BYTES = 4 * 1024 * 1024;
+const MAX_SPEC_BYTES = 32 * 1024 * 1024;
+const MAX_SNIFF_BYTES = 32 * 1024 * 1024;
+/** Parse candidate specs best-first until this many bytes are read; a vendor repo ships many variants of one API and parsing each costs seconds. */
+const MAX_PARSED_BYTES = 24 * 1024 * 1024;
 // Oddly named files in test/mock dirs are fixtures, not the repo's API.
 const TEST_DIR = /(^|\/)(tests?|testdata|fixtures?|__tests__|mocks?|__mocks__|e2e)\//i;
 const DATA_FILE = /\.(json|ya?ml)$/i;
@@ -70,7 +72,12 @@ export function looksLikeSpec(abs: string): boolean {
     fd = openSync(abs, "r");
     const buf = Buffer.alloc(4096);
     const n = readSync(fd, buf, 0, buf.length, 0);
-    return SPEC_KEY.test(buf.toString("utf8", 0, n));
+    if (SPEC_KEY.test(buf.toString("utf8", 0, n))) return true;
+    // Tools that sort keys alphabetically (Stripe, Slack) put "openapi"/"swagger" last.
+    const size = fstatSync(fd).size;
+    if (size <= buf.length) return false;
+    const m = readSync(fd, buf, 0, buf.length, size - buf.length);
+    return SPEC_KEY.test(buf.toString("utf8", 0, m));
   } catch {
     return false;
   } finally {
@@ -365,19 +372,36 @@ function bodyHelp(type = "application/json"): string {
   return /json/i.test(type) ? "JSON request body" : `Request body (${type})`;
 }
 
+/** OpenAPI 3.0 and Swagger 2 write `exclusiveMinimum: true` next to `minimum`; JSON Schema wants the number itself. Rewritten in place (idempotent, so shared spec objects are safe). */
+export function modernizeSchema(node: unknown, seen = new WeakSet<object>()): unknown {
+  if (!node || typeof node !== "object" || seen.has(node)) return node;
+  seen.add(node);
+  const o = node as Record<string, unknown>;
+  for (const [flag, bound] of [["exclusiveMinimum", "minimum"], ["exclusiveMaximum", "maximum"]] as const) {
+    if (typeof o[flag] === "boolean") {
+      if (o[flag] && typeof o[bound] === "number") {
+        o[flag] = o[bound];
+        delete o[bound];
+      } else delete o[flag];
+    }
+  }
+  for (const v of Object.values(o)) modernizeSchema(v, seen);
+  return o;
+}
+
 function inputSchemaFor(op: OpenApiOperation): JsonSchema {
   const properties: Record<string, JsonSchemaProperty> = {};
   const required: string[] = [];
   for (const p of op.params) {
     const s = (p.schema ?? { type: "string" }) as Obj;
-    const prop: JsonSchemaProperty = { ...s };
+    const prop = { ...(modernizeSchema(s) as Obj) } as JsonSchemaProperty;
     if (p.description) prop.description = p.description;
     delete prop.title;
     properties[p.name] = prop;
     if (p.required || p.in === "path") required.push(p.name);
   }
   if (op.bodySchema) {
-    const body = { ...op.bodySchema } as JsonSchemaProperty;
+    const body = { ...(modernizeSchema(op.bodySchema) as Obj) } as JsonSchemaProperty;
     body.description = (body.description as string | undefined) ?? bodyHelp(op.bodyType);
     properties.body = body;
     if (op.bodyRequired) required.push("body");
@@ -553,6 +577,9 @@ export function resolveBaseUrl(api: OpenApiDoc, override?: string, specUrl?: str
   }
 }
 
+/** Last path segment of an RPC-style POST that only reads (`/institutions/get`, `/items.list`). Anything else stays a write. */
+export const READ_VERB = /^(?:get|list|search|find|query|retrieve|lookup|describe|count|fetch|read)$|^[a-z]+[._](?:get|list|search|find|query|retrieve|lookup|describe|count|info)$/i;
+
 export function openApiSurface(
   api: OpenApiDoc,
   root: string,
@@ -562,9 +589,11 @@ export function openApiSurface(
   const fetchImpl = opts.fetchImpl ?? fetch;
   const tools: RepomcpTool[] = [];
   const handlers: Record<string, ToolHandler> = {};
+  // RPC-style APIs (Plaid, Slack-like) send every call as POST; there the last path word says whether it only reads.
+  const rpc = api.operations.length >= 5 && api.operations.filter((o) => o.method.toLowerCase() === "post").length >= api.operations.length * 0.8;
   for (const op of api.operations) {
     const upper = op.method.toUpperCase();
-    const mutates = !["GET", "HEAD", "OPTIONS"].includes(upper);
+    const mutates = !["GET", "HEAD", "OPTIONS"].includes(upper) && !(rpc && upper === "POST" && READ_VERB.test(op.path.replace(/\/+$/, "").split("/").pop() ?? ""));
     const tag = op.tags[0] ? ` [${op.tags[0]}]` : "";
     tools.push({
       name: op.tool,
@@ -608,10 +637,17 @@ export function loadSpecs(root: string): OpenApiDoc[] {
   })();
   const isFixture = (f: string) => /(^|\/)(tests?|fixtures?|__tests__|examples?|samples?)\//i.test(relative(root, f));
   const specs: OpenApiDoc[] = [];
-  for (const file of findSpecFiles(root)) {
+  // A .yaml next to a .json of the same name is the same spec in a slower format.
+  const files = findSpecFiles(root);
+  const stems = new Set(files.filter((f) => /\.json$/i.test(f)).map((f) => f.replace(/\.json$/i, "")));
+  const candidates = files.filter((f) => !(/\.ya?ml$/i.test(f) && stems.has(f.replace(/\.ya?ml$/i, ""))));
+  let parsedBytes = 0;
+  for (const file of candidates) {
+    if (parsedBytes > MAX_PARSED_BYTES) break;
     let text: string;
     try {
       text = readFileSync(file, "utf8");
+      parsedBytes += text.length;
     } catch {
       continue;
     }

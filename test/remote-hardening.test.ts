@@ -40,7 +40,7 @@ describe("native MCP surface", () => {
   it("detects a declared server and serves its tools through the binary", async () => {
     const d = tmp();
     writeFileSync(join(d, "server.json"), "{}");
-    expect(declaresMcp(d, "x")).toBe(true);
+    expect(declaresMcp(d, "x")).toBe("flag");
     const bin = join(d, "fake-mcp");
     writeFileSync(
       bin,
@@ -55,7 +55,7 @@ console.log(JSON.stringify({jsonrpc:"2.0",id:m.id,result:r}))}});`,
     expect(await s!.handlers.ping({})).toBe("pong --mcp");
   });
   it("ignores a repo that does not declare one", () => {
-    expect(declaresMcp(tmp(), "x")).toBe(false);
+    expect(declaresMcp(tmp(), "x")).toBeUndefined();
   });
 });
 

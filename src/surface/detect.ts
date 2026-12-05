@@ -93,7 +93,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   for (const cli of findDeclaredClis(root)) {
     const where = relative(root, cli.manifest);
     // A spec wins, so do not run the CLI's --help (a slow interpreter start per subcommand) just to skip it.
-    if (spec && opts.surface !== "cli") {
+    if (spec && opts.surface !== "cli" && !declaresMcp(cli.dir, cli.bin)) {
       skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)" });
       continue;
     }
@@ -106,7 +106,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     }
     const ownMcp = declaresMcp(cli.dir, cli.bin);
     if (!bin && ownMcp) hints.push(`${cli.bin} ships its own MCP server; with --install repomcp serves it as is.`);
-    const mcp = bin && ownMcp && opts.surface !== "cli" ? await mcpSurface(bin, cli.bin, where, opts) : undefined;
+    const mcp = bin && ownMcp && opts.surface !== "cli" ? await mcpSurface(bin, cli.bin, where, opts, ownMcp) : undefined;
     surfaces.push(mcp ?? (await cliSurface(cli, root)));
   }
 
