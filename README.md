@@ -1,8 +1,15 @@
 # repomcp
 
-Point it at a repo. It finds the repo's machine interface (OpenAPI spec, CLI, HTTP routes) and turns it into tools for an AI agent. Tools are generated per repo, never a fixed kit.
+Turn a small repo that has no MCP into MCP tools for an AI agent. Point it at the repo, it finds what can be run (a script, a CLI, a Makefile, an OpenAPI spec, HTTP routes) and generates the tools. Tools are made per repo, never a fixed kit.
 
-Made for agents (Claude Code, Cursor, Codex) on cloud boxes first, humans second. If a repo has no machine interface (a GUI app, a plain library), repomcp says so and exits 2.
+It is for the long tail: "an MCP that checks if my Steam download is done", "an MCP for this GitHub repo", a 40-line Python script with argparse, a justfile with `deploy` and `status`, a one-file Flask utility. Single-purpose, dumb, useful.
+
+It is not for:
+
+- **Repos that already are an MCP server** (or whose README points to one). `inspect` answers `kind: already-mcp` and prints the line to paste into your client (`npx -y pkg`, `uvx pkg`, or the remote URL). It does not wrap them. Force it with `--surface mcp` if you really want it served through repomcp.
+- **GUI apps and plain libraries.** There is nothing to call; it says so and exits 2.
+
+Made for agents (Claude Code, Cursor, Codex) on cloud boxes first, humans second.
 
 ## Quick start
 
@@ -13,6 +20,20 @@ npx @kanchingyg/repomcp add github:swagger-api/swagger-petstore --write   # 3. a
 ```
 
 `<target>` is a local path, `github:owner/repo` (or `owner/repo`), or an https URL to an OpenAPI spec.
+
+## What it finds
+
+In order of evidence (each candidate is scored; the winner is served only when it is clearly ahead, otherwise `inspect` says `fit: ambiguous` and lists the flags that pick each):
+
+| Surface | Looks like | Tools |
+|---|---|---|
+| OpenAPI spec | `openapi.json/yaml` outside test dirs | one per operation |
+| Declared CLI | `bin` in package.json, `[project.scripts]`, Cargo/Go mains, C builds | one per command (help is crawled) |
+| Single script | a `.py` with argparse/click/typer, a `.sh` that handles `-h/--help`, a `.js` with commander/yargs | its options |
+| Task runner | `Makefile`, `justfile`, `package.json` scripts | one per task (`make_deploy`, `npm_status`); chores like build/test/lint are left out |
+| HTTP routes | Express/Hono/Fastify, Flask/FastAPI, Go routers, Next/Astro/SvelteKit, Rocket/Actix | one per route (no schemas) |
+
+Anything that runs the repo's code to read it (`--help` of a script, a CLI that must be built) waits for `--install`. A script that never mentions `--help` handling is not run at all: asking for help could execute it. Tasks that do not read as read-only (`deploy`, `backup`) stay hidden until `--allow-write`.
 
 ## Commands
 
@@ -117,13 +138,14 @@ Every API call a served tool makes goes through one guarded fetch:
 
 | Flag | Meaning |
 |---|---|
-| `--surface openapi\|cli\|routes` | force which interface to serve (default: spec, then CLI, then scanned routes) |
+| `--surface openapi\|cli\|routes\|mcp` | force which interface to serve; `mcp` serves a repo that already is an MCP server |
 | `--spec <file>` | serve one spec file of a monorepo (`inspect` lists `specFiles`) |
 | `--path <subdir>` | look in a subdirectory only |
 | `--base-url <url>` | API server when the spec has none (or `REPOMCP_BASE_URL`) |
 | `--include` / `--exclude 'glob,glob'` | filter tools by name |
 | `--budget <tokens>` | context budget for `tools/list` + instructions (or `REPOMCP_BUDGET`); see below |
 | `--allow-write` / `--dry-run` | expose state-changing tools / do not execute them |
+| `--inspect-budget <ms>` | stop probing the repo after this long (default 10000, `0` = no limit, or `REPOMCP_INSPECT_BUDGET_MS`); the result says it is partial |
 | `--install` | install a declared CLI that is not on PATH (uv, npm, cargo, go). This runs the repo's own build code: trusted repos only |
 | `--allow-private` / `--trust-spec-servers` | let calls reach private addresses / send credentials to the host the spec names |
 | `--http [--port N] [--host H] [--token T] [--allow-origin O]` | serve over HTTP (see Remote use) |
@@ -144,9 +166,14 @@ With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code"
 
 ## Limits
 
-- Routes found by scanning code have no schemas; prefer a spec.
-- GUI apps and plain libraries are "not a fit". Libraries are not served yet.
-- Verdicts are precision-first. Each surface found (spec, declared CLI, a repo's own MCP server, scanned routes) is scored from evidence: where the spec lives (test/example/fixture dirs never lead), whether the command is named like the project, what the README says the project is (CLI, API, framework, tutorial, app), GUI signals. The top one is served only when it is strong and clearly ahead; otherwise `inspect` answers `fit: ambiguous` with the ranked candidates and the flags that pick each (`--spec`, `--path`, `--surface`). A declared CLI that is not built, or whose build failed, is reported as not a fit with the cause in the hints, never as a fit with 0 tools.
+- It guesses. Routes found by scanning code have no schemas; prefer a spec. Rust attribute routes (Rocket/Actix) come without their mount prefix.
+- GUI apps, TUI apps and plain libraries are "not a fit"; so are repos that already are an MCP server (`already-mcp`, with the command to use). A product that only has an MCP mode (an API server, an MCP-to-OpenAPI proxy) is judged by its real purpose.
+- Reading a CLI's or script's options runs the repo's code, so it needs `--install`, and slow CLIs are cut off after 10 s (`--inspect-budget`). A CLI that needs a toolchain this machine lacks (Zig, a browser, a database) is reported as not a fit with the cause in the hints, never as a fit with 0 tools.
+- Verdicts are precision-first: each surface is scored from evidence and the winner is served only when it is clearly ahead; otherwise `fit: ambiguous` lists the candidates and the flags that pick each.
 - Remote targets are cached in the OS temp dir; no OAuth flows; a spec URL must be public https.
+
+### How well it works
+
+Measured on 96 public repos (`bench/`, details and caveats in `bench/README.md`): 100% verdict on the 30 tuning and 11 holdout repos, 95-96% on the two later sets, but those two were tuned on. The last numbers on repos that had never been looked at (fresh3, first run) were **72% verdict, 60% tool-list sanity, 60% smoke**, and generalization since then is unmeasured. Expect a miss on roughly one unfamiliar repo in four to five; `inspect` and `tools` are cheap, so look before you `add`. Single scripts, task runners and one-file utilities are covered by tests, not by a pinned benchmark.
 
 MIT.

@@ -9,6 +9,8 @@ node bench/eval.mjs --external                 # the 30 tuning repos
 HOLDOUT=1 node bench/eval.mjs --external       # 11 repos that were never looked at while fixing (first round)
 FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, labelled before the first run, tuned on after one look (fresh1)
 FRESH2=1 node bench/eval.mjs --external        # 20 repos picked by bench/fresh2-select.sh (a fixed written rule), labelled before the first run, run once
+FRESH3=1 node bench/eval.mjs --external        # 25 repos picked by bench/fresh3-select.sh, same discipline
+node bench/verdicts.mjs [group|name ...]       # verdict-only pass (no install, no smoke) for calibrating ranks
 
 node bench/eval.mjs --external petstore black  # some by name
 OUT=/path/base node bench/eval.mjs --external  # also writes base.json and base.md
@@ -51,3 +53,24 @@ Each is listed so the holdout numbers can be read honestly.
 - httpie `real` expectation: `Host: example.org` (httpie sends POST when stdin is not a tty, so the first guess `GET /` was wrong).
 
 - real-command smoke (round 4): the `<bin>_version` probe no longer counts as a real command (like usage/help it only proves the binary runs). Numbers before this change counted it and are not comparable: tuning 3/10, old holdout 1/4, fresh1 1/5 on the stricter definition. The remaining misses are CLIs whose read-only commands all need an argument or an environment (flask routes, rg PATTERN, zoxide query on an empty db).
+
+## Final round (2026-12-05)
+
+Every set run once after the last change (details in `final-result.md`):
+
+| Set | Repos | Verdict | Ambiguous | Sanity | Smoke default / 8k | 8k fit | Leaks |
+|---|---|---|---|---|---|---|---|
+| tuning | 30 | 97% | 3% | 100% | 100% / 100% | 100% | 0 |
+| holdout | 11 | 100% | 0% | 100% | 100% / 100% | 100% | 0 |
+| fresh | 10 | 100% | 0% | 100% | 100% / 100% | 100% | 0 |
+| fresh2 (seen) | 20 | 95% | 0% | 57% | 71% / 71% | 71% | 0 |
+| fresh3 (seen) | 25 | 96% | 8% | 100% | 88% / 88% | 100% | 0 |
+
+Read these honestly: fresh2 and fresh3 were tuned on, so they are no longer unseen. The last unseen number is fresh3's first run (before this round): verdict 72%, sanity 60%, smoke 60%. fresh4 was planned and skipped on purpose, so generalization after this round is unmeasured.
+
+Two things changed how the numbers read:
+
+- **Labels changed (owner decision, 2026-12-05).** repomcp no longer wraps a repo that already is an MCP server; it answers `kind: already-mcp`, `fit: false`, with the command to use. The 13 corpus entries that were labelled `mcp/fit` (mcp-time, mcp-memory, mcp-seqthink, mcp-fetch, context7, notion-mcp, mcp-everything, mcp-git, blender-mcp, dsh-ig5, trendradar, brightdata-mcp, chrome-devtools-mcp) are now `already-mcp/no` and carry a `relabeled` note. The old `mcp/fit` numbers on those repos are not comparable.
+- **"8k fit" was mostly a build problem.** In fresh3 it read 60% because labelled-fit repos whose CLI failed to build have no listing at all and counted as not fitting. Every listing that was served fit in 8000 tokens. The failures were builds: a pnpm `devEngines` check that npx enforces inside the package dir (now run from a neutral dir), a 300 s install timeout reported as no cause (now 600 s, and named), and an MCP server whose build needs a toolchain this box lacks.
+
+Other changes behind the numbers: MCP-server detection by dependency, name, keywords, `server.json` and the README's `mcpServers` snippet; TUI apps, benchmark/demo routes and few-route test code no longer score as interfaces; single scripts, Makefile/justfile/npm-script tasks and one-file HTTP utilities are served (covered by `test/niche.test.ts`, not by pinned repos); inspection has a 10 s budget with partial results.
