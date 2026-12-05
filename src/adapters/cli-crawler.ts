@@ -210,7 +210,8 @@ function parseDefaultFromText(text: string): string | undefined {
 const FLAG_LINE_RE =
   /^\s*(?:(-[A-Za-z])(?:\s*,\s*|\s+))?(--(?:\[no-\])?\w[\w-]*)(?:\s+(-[A-Za-z])(?=\s))?(?:[=\s]\s*(<[^>]+>|\[[^\]]+\]|[A-Z][A-Z0-9_]*(?:\.\.\.)?|(?:string|strings|int|uint|float|number|duration|file|path|list|text|integer|boolean|bool|choice)))?(?:\s+|$)(.*)$/;
 
-const USAGE_POSITIONAL_RE = /<([\w.-]+)>|\[([\w.-]+)\]/g;
+/** `<name>`, `[name]` / `[name ...]`, and a bare UPPERCASE word (`tool [METHOD] URL`). */
+const USAGE_POSITIONAL_RE = /<([\w.-]+)>|\[([\w.-]+)(?:\s*\.\.\.)?\]|(?<=\s)([A-Z][A-Z0-9_]+)(?=\s|$)/g;
 
 /** Rich/typer help draws boxes: turn `╭─ Options ─╮` into `Options:` and drop the `│` borders. */
 export function unbox(help: string): string {
@@ -320,7 +321,8 @@ export function parseHelpText(help: string): ParsedHelp {
     }
 
     if (/^usage:/i.test(trimmed)) {
-      const usageBody = trimmed.replace(/^usage:\s*/i, "");
+      // `<jq filter>` is one argument whose label has a space.
+      const usageBody = trimmed.replace(/^usage:\s*/i, "").replace(/<([^<>]*\s[^<>]*)>/g, (_m, l: string) => `<${l.trim().replace(/\s+/g, "_")}>`);
       const tokens = usageBody.split(/\s+/);
       let pastBinary = false;
       for (const tok of tokens) {
@@ -356,16 +358,17 @@ export function parseHelpText(help: string): ParsedHelp {
 
   if (positionals.length === 0) {
     const at = lines.findIndex((l) => /^usage:/i.test(l.trim()));
-    const usageLine = at < 0 ? undefined : lines[at].trim().replace(/^usage:\s*/i, "") || lines.slice(at + 1).find((l) => l.trim())?.trim();
+    const usageLine = (at < 0 ? undefined : lines[at].trim().replace(/^usage:\s*/i, "") || lines.slice(at + 1).find((l) => l.trim())?.trim())?.replace(/<([^<>]*\s[^<>]*)>/g, (_m, l: string) => `<${l.trim().replace(/\s+/g, "_")}>`);
     if (usageLine) {
       USAGE_POSITIONAL_RE.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = USAGE_POSITIONAL_RE.exec(usageLine)) !== null) {
-        const required = m[1];
+        const required = m[1] ?? m[3];
         const optional = m[2];
         const label = required ?? optional;
         if (!label || /^(options?|flags?)$/i.test(label)) continue;
-        const optionalPos = Boolean(optional);
+        // A bare UPPERCASE word is not always required (black SRC is waived by --code), so it never blocks a call.
+        const optionalPos = Boolean(optional) || m[3] !== undefined;
         const pname = flagPropertyName(undefined, undefined, label);
         if (seenFlag.has(pname)) continue;
         seenFlag.add(pname);
@@ -460,17 +463,24 @@ function buildInputSchema(parsed: ParsedHelp): JsonSchema {
 }
 
 /** Subcommands that only read. Every other CLI tool can run arbitrary programs or change state, so it needs --allow-write. */
-const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", "info", "describe", "version", "whoami", "search", "check", "audit", "scan", "lint", "verify", "validate", "diff", "report", "inspect", "analyze", "explain", "doctor", "resolve", "find", "trace"]);
+const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", "info", "describe", "version", "whoami", "search", "check", "audit", "scan", "lint", "verify", "validate", "diff", "report", "inspect", "analyze", "explain", "doctor", "resolve", "find", "trace", "eval", "evaluate", "query", "print", "cat", "dump", "stats", "count", "tree", "paths", "which", "about", "license", "licenses"]);
+/** `validate-config`, `list-files`: a leading verb that only reads. (`check-out` and `find-and-replace` are why this list is short.) */
+const LEADING_READ_WORDS = new Set(["eval", "evaluate", "query", "validate", "verify", "lint", "list", "show", "describe", "view"]);
+/** A subcommand group whose children only print to stdout (shell completion scripts, man pages). */
+const STDOUT_PARENTS = new Set(["completion", "completions", "man", "help"]);
 /** Flags that make an otherwise read-only command write. They are left out of a read-only tool's schema. */
-const WRITE_FLAGS = /^(apply|undo|write|yes|force|overwrite|in_place|delete|remove|update|install)$/;
+const WRITE_FLAGS = /^(apply|undo|write|yes|force|overwrite|in_place|inplace|delete|remove|update|install|backup|split\w*)$/;
 const NEVER_READ_ONLY = new Set(["bash", "sh", "zsh", "dash", "env", "xargs", "sed", "awk", "find", "chmod", "chown", "tee", "dd", "python", "python3", "node", "perl", "ruby", "git", "ssh", "curl", "wget"]);
 
 /** Flags that make a search/filter program write, run another program or open a port. Left out of a single command that is served read-only. */
-const FILTER_UNSAFE_FLAGS = /^(exec|exec_batch|execute|pre|pre_glob|delete|rm|in_place|inplace|write|output|out|force|overwrite|install|upgrade|kill|edit|fix|apply|commit|push|publish|deploy|serve|listen|daemon|watch|clean|prune|update|yes|undo|remove|unsafe\w*)$/;
+const FILTER_UNSAFE_FLAGS = /^(exec|exec_batch|execute|pre|pre_glob|delete|rm|in_place|inplace|write|output|out|force|overwrite|install|upgrade|kill|edit|fix|apply|commit|push|publish|deploy|serve|listen|daemon|watch|clean|prune|update|yes|undo|remove|unsafe\w*|download|session|continue|save|backup|log_?file|split\w*|inplace)$/;
 const FILTER_WORDS = /\b(search(?:es)?|find|grep|list|show|print|display|query|inspect|lint|check|validate|diff|count|extract|parse|process(?:or)?|filter|transform|select|template|render|convert)\b/i;
 const NOT_FILTER_WORDS = /\b(server|serve|daemon|watch|deploy|install|publish|build|migrate|delete|remove|create|init|generate|edit|upload|sync|run|execute)\b/i;
 /** A flag that turns a writing command into a preview, in order of preference. */
 const PREVIEW_FLAGS = ["dry_run", "dryrun", "check", "diff"];
+/** Other names a preview flag goes by. They also mean other things (cargo's --offline is about the network), so the flag's own help must say it only prints. */
+const PREVIEW_ALIASES = ["offline", "noop", "no_act", "simulate", "preview", "print_only", "what_if", "whatif", "just_print", "list_only"];
+const PREVIEW_EVIDENCE = /\b(print|show|display|output)\w*\b[^.]{0,40}\b(but|instead of|rather than|without)\b[^.]{0,30}\b(not|n't|never|actually)\b|\bdon['’]?t actually\b|\bwithout (actually )?(send|run|execut|apply|writ|chang|modif)|\bno (changes?|files?) (are |is )?(made|written|modified)|\bsimulat|\bdry[- ]run\b|\bpreview\b/i;
 
 /**
  * A command with no subcommands is one tool that can do anything. It is served read-only only when its own help gives evidence:
@@ -478,7 +488,7 @@ const PREVIEW_FLAGS = ["dry_run", "dryrun", "check", "diff"];
  * (then the flags that write or exec are removed). Anything else stays a write tool.
  */
 export function singleCommandSafety(parsed: ParsedHelp, purpose: string): { force: Record<string, unknown>; flags: ParsedCliFlag[]; hidden: ParsedCliFlag[] } | undefined {
-  const preview = PREVIEW_FLAGS.map((n) => parsed.flags.find((f) => f.name === n && !f.takesValue)).find(Boolean);
+  const preview = [...PREVIEW_FLAGS.map((n) => parsed.flags.find((f) => f.name === n && !f.takesValue)), ...PREVIEW_ALIASES.map((n) => parsed.flags.find((f) => f.name === n && !f.takesValue && PREVIEW_EVIDENCE.test(f.description ?? "")))].find(Boolean);
   if (preview) return { force: { [preview.name]: true }, hidden: [preview], flags: parsed.flags.filter((f) => f !== preview && !FILTER_UNSAFE_FLAGS.test(f.name) && !WRITE_FLAGS.test(f.name)) };
   if (FILTER_WORDS.test(purpose) && !NOT_FILTER_WORDS.test(purpose)) return { force: {}, hidden: [], flags: parsed.flags.filter((f) => !FILTER_UNSAFE_FLAGS.test(f.name) && !WRITE_FLAGS.test(f.name)) };
   return undefined;
@@ -487,8 +497,11 @@ export function singleCommandSafety(parsed: ParsedHelp, purpose: string): { forc
 export function suggestsMutating(path: string[], binary = ""): boolean {
   const bin = binary.split(/[/\\]/).pop() ?? "";
   if (NEVER_READ_ONLY.has(bin)) return true;
-  const last = path[path.length - 1]?.toLowerCase();
-  return !(last && (READ_ONLY_WORDS.has(last) || (last.includes("-") && READ_ONLY_WORDS.has(last.split("-").pop()!))));
+  const words = path.map((p) => p.toLowerCase());
+  if (words.slice(0, -1).some((w) => STDOUT_PARENTS.has(w))) return false;
+  const last = words[words.length - 1];
+  const parts = last?.split("-") ?? [];
+  return !(last && (READ_ONLY_WORDS.has(last) || (parts.length > 1 && (READ_ONLY_WORDS.has(parts[parts.length - 1]) || LEADING_READ_WORDS.has(parts[0])))));
 }
 
 export function buildArgv(
@@ -727,6 +740,27 @@ export async function crawlCliBinary(
     tools.push(tool);
     const run = makeHandler(resolvedBinary, node.path, runParsed, timeoutMs);
     handlers[tool.name] = Object.keys(force).length ? (args) => run({ ...args, ...force }) : run;
+  }
+
+  // A program that only has write tools still answers `--version`: a fixed, read-only call that proves the binary runs.
+  const rootFlag = nodes.find((n) => n.path.length === 0)?.parsed.flags.find((f) => f.name === "version" && !f.takesValue && (f.long || f.short));
+  if (rootFlag && tools.length && tools.every((t) => t.mutates)) {
+    const bin = resolvedBinary.split(/[/\\]/).pop() ?? "cli";
+    const name = `${sanitizeToolPart(bin)}_version`;
+    if (!tools.some((t) => t.name === name)) {
+      tools.push({
+        name,
+        description: `Print the version of ${bin} (read-only)`,
+        inputSchema: { type: "object", properties: {} },
+        mutates: false,
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      });
+      const argv = [rootFlag.long ? `--${rootFlag.long}` : `-${rootFlag.short}`];
+      handlers[name] = async () => {
+        const r = await runBinaryAsync(resolvedBinary, argv, timeoutMs);
+        return stripAnsi(`${r.stdout}${r.stderr}`).trim() || "(no output)";
+      };
+    }
   }
 
   return { tools, handlers };
