@@ -1,0 +1,666 @@
+[
+ {
+  "name": "petstore",
+  "repo": "swagger-api/swagger-petstore",
+  "sha": "5cb909fc7780bc708151bce0014939acba8b212a",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   10,
+   30
+  ],
+  "smoke": {
+   "op": "GET /pet/{petId}",
+   "args": {
+    "petId": 1
+   },
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "museum",
+  "repo": "Redocly/museum-openapi-example",
+  "sha": "2770b2b2e59832d245c7b0eb0badf6568d7efb53",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   5,
+   30
+  ],
+  "smoke": {
+   "op": "GET /museum-hours",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "stripe",
+  "repo": "stripe/openapi",
+  "sha": "bf058aef0af43796b3d02e76dd12857896bb43f5",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "path": "openapi",
+  "smoke": {
+   "op": "GET /v1/customers",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "github-rest",
+  "repo": "github/rest-api-description",
+  "sha": "b92256ce46b5b43d8b43e016c9a8158167a23b0a",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "path": "descriptions/api.github.com",
+  "smoke": {
+   "op": "GET /repos/{owner}/{repo}",
+   "args": {
+    "owner": "a",
+    "repo": "b"
+   },
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "slack",
+  "repo": "slackapi/slack-api-specs",
+  "sha": "bc08db49625630e3585bf2f1322128ea04f2a7f3",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "smoke": {
+   "op": "GET /api.test",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "plaid",
+  "repo": "plaid/plaid-openapi",
+  "sha": "099b26e9895f8b6b99bbc675b066fb505f8bcfb2",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "smoke": {
+   "op": "POST /institutions/get",
+   "args": {
+    "body": {
+     "count": 1,
+     "offset": 0,
+     "country_codes": [
+      "US"
+     ]
+    }
+   },
+   "expect": "\"path\"",
+   "readOnlyPost": true
+  }
+ },
+ {
+  "name": "box",
+  "repo": "box/box-openapi",
+  "sha": "cdd4cafcb673f813c4ba256478db218e16c20a05",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "smoke": {
+   "op": "GET /users/me",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "mcp-time",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   2,
+   5
+  ],
+  "path": "src/time",
+  "smoke": {
+   "tool": "get_current_time",
+   "args": {
+    "timezone": "UTC"
+   },
+   "expect": "UTC"
+  }
+ },
+ {
+  "name": "mcp-memory",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   5,
+   12
+  ],
+  "path": "src/memory",
+  "smoke": {
+   "tool": "read_graph",
+   "args": {},
+   "expect": "entities"
+  }
+ },
+ {
+  "name": "mcp-seqthink",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   1,
+   2
+  ],
+  "path": "src/sequentialthinking",
+  "smoke": null,
+  "why": "only tool records state; no read-only call"
+ },
+ {
+  "name": "mcp-fetch",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   1,
+   2
+  ],
+  "path": "src/fetch",
+  "smoke": {
+   "tool": "fetch",
+   "args": {
+    "url": "https://example.com/"
+   },
+   "expect": "Example Domain"
+  }
+ },
+ {
+  "name": "context7",
+  "repo": "upstash/context7",
+  "sha": "864b5aaa70c18658aa052de12e7d19ef9ba49cc4",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   1,
+   4
+  ],
+  "smoke": {
+   "tool": "resolve-library-id",
+   "args": {
+    "libraryName": "react",
+    "query": "hooks"
+   },
+   "expect": "react"
+  }
+ },
+ {
+  "name": "httpie",
+  "repo": "httpie/cli",
+  "sha": "5b604c37c6c67e18e7c3e9aee6c88a8c22b98345",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "cookiecutter",
+  "repo": "cookiecutter/cookiecutter",
+  "sha": "c88fbe921c97c58b65f1883ba90a0ab53cc91b34",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "black",
+  "repo": "psf/black",
+  "sha": "ffc2ab3ea76c5d6e3eaabf0e3be2ff8da129b44e",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "pre-commit",
+  "repo": "pre-commit/pre-commit",
+  "sha": "ba5c4209a6d561b0dff5db24620778d2133d068e",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   3,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "fd",
+  "repo": "sharkdp/fd",
+  "sha": "e6d20995b0a95f1133649c71d4f40e018bb9172f",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "ripgrep",
+  "repo": "BurntSushi/ripgrep",
+  "sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {
+    "pattern": "repomcp",
+    "path": "/home/user/repomcp-r2/package.json"
+   },
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "age",
+  "repo": "FiloSottile/age",
+  "sha": "27282b6f4feedd127d810e21e119d1ca61fcbadb",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "yq",
+  "repo": "mikefarah/yq",
+  "sha": "e1e216a366b80f98dc8f905d56b13f2d8aad052d",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "http-server",
+  "repo": "http-party/http-server",
+  "sha": "0d3b7bb5b6e8a59fd450ae2dca65870009cfcd8b",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   10
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "ejs",
+  "repo": "mde/ejs",
+  "sha": "f40249b8a853cf52d39f7183bda8b494002f83d8",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   10
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "realworld-express",
+  "repo": "gothinkster/node-express-realworld-example-app",
+  "sha": "30b68e1e881462b2f4164ea09ab4c4f5699c7b0b",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   5,
+   40
+  ],
+  "smoke": {
+   "op": "GET /tags",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "fastapi-template",
+  "repo": "tiangolo/full-stack-fastapi-template",
+  "sha": "856b271bf0a694ad4f927353a6bde1f379ef072b",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   5,
+   60
+  ],
+  "smoke": {
+   "op": "GET /items/",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "realworld-gin",
+  "repo": "gothinkster/golang-gin-realworld-example-app",
+  "sha": "de2be2ab883217c609a22b3872f200d9fad9cfb9",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   5,
+   40
+  ],
+  "smoke": {
+   "op": "GET /{username}",
+   "args": {
+    "username": "x"
+   },
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "lodash",
+  "repo": "lodash/lodash",
+  "sha": "2b5e6f7399a7b48005140b5d5c6bc6c0e62919a8",
+  "kind": "library",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ]
+ },
+ {
+  "name": "click",
+  "repo": "pallets/click",
+  "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+  "kind": "library",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ]
+ },
+ {
+  "name": "rich",
+  "repo": "Textualize/rich",
+  "sha": "3a109ccdffe5b2d0e30684a304fbd388e99ce57b",
+  "kind": "library",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ]
+ },
+ {
+  "name": "excalidraw",
+  "repo": "excalidraw/excalidraw",
+  "sha": "4372494df0805507ec302026cdc69ae76b9304dc",
+  "kind": "app",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ]
+ },
+ {
+  "name": "commerce",
+  "repo": "vercel/commerce",
+  "sha": "f7521d57d29f0eb3d23c1399cf9bb299d61fcd21",
+  "kind": "app",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ]
+ },
+ {
+  "name": "pokeapi",
+  "repo": "PokeAPI/pokeapi",
+  "sha": "5787c890a4d0650e4c624bf1d17e5e7286b4500c",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "holdout": true,
+  "smoke": {
+   "op": "GET /api/v2/ability/{id}/",
+   "args": {
+    "id": 1
+   },
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "twilio",
+  "repo": "twilio/twilio-oai",
+  "sha": "67eef840d6932e4cb5f6f43db59cda2bbfcd82bf",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "holdout": true,
+  "path": "spec/json",
+  "smoke": null,
+  "why": "no smoke: many equal specs, primary is arbitrary"
+ },
+ {
+  "name": "sentry",
+  "repo": "getsentry/sentry-api-schema",
+  "sha": "d8e95f7f3c95b8aa5f60983f6f2239b71ac529d6",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "holdout": true,
+  "smoke": {
+   "op": "GET /organizations/",
+   "args": {},
+   "expect": "\"path\""
+  }
+ },
+ {
+  "name": "notion-mcp",
+  "repo": "makenotion/notion-mcp-server",
+  "sha": "cf16e5c20bfbfb98ecec1227f210ef0ae3abebe5",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   5,
+   100
+  ],
+  "holdout": true,
+  "smoke": null,
+  "why": "no smoke: every call needs a Notion token"
+ },
+ {
+  "name": "mcp-everything",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   5,
+   30
+  ],
+  "holdout": true,
+  "path": "src/everything",
+  "smoke": {
+   "tool": "echo",
+   "args": {
+    "message": "hi"
+   },
+   "expect": "hi"
+  }
+ },
+ {
+  "name": "mcp-git",
+  "repo": "modelcontextprotocol/servers",
+  "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   3,
+   20
+  ],
+  "holdout": true,
+  "path": "src/git",
+  "smoke": {
+   "tool": "git_status",
+   "args": {
+    "repo_path": "/home/user/repomcp-r2"
+   },
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "hyperfine",
+  "repo": "sharkdp/hyperfine",
+  "sha": "c5161524980522320c7d3425e714cc0965a869a5",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "holdout": true,
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "glow",
+  "repo": "charmbracelet/glow",
+  "sha": "6ede681f674bf55802295860dd53cd43cdbfb50e",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "holdout": true,
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "jq",
+  "repo": "jqlang/jq",
+  "sha": "2b0e51cfb1cc8b6608c0caf4aab299944317a99f",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   20
+  ],
+  "holdout": true,
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  }
+ },
+ {
+  "name": "flask",
+  "repo": "pallets/flask",
+  "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+  "kind": "library",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ],
+  "holdout": true
+ },
+ {
+  "name": "saas-starter",
+  "repo": "nextjs/saas-starter",
+  "sha": "6e33e58b1e553a41fe22e6b941a7229a002de361",
+  "kind": "app",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ],
+  "holdout": true
+ }
+]

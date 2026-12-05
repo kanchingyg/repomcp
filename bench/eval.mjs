@@ -1,4 +1,5 @@
 // Sandbox-only eval: runs inspect --install, tools and one smoke call over a corpus of repos, prints a score table.
+// --external runs the pinned public-repo benchmark instead.
 // BIN=path/to/cli.js (default dist/cli.js)  CORPUS=dir[:dir...] holding the cloned repos  node bench/eval.mjs [name...]
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -16,7 +17,15 @@ const run = (args, timeout = 120_000) => {
   return { ms: Date.now() - t, code: r.status, out: `${r.stdout ?? ""}`, err: `${r.stderr ?? ""}` };
 };
 
-const only = process.argv.slice(2);
+const args = process.argv.slice(2);
+if (args.includes("--external")) {
+  // Standardized external benchmark (bench/README.md): OUT=path/base writes base.json and base.md
+  const { runExternal, report } = await import("./external.mjs");
+  const res = await runExternal(BIN, args.filter((a) => !a.startsWith("--")));
+  console.log(report(res, process.env.OUT));
+  process.exit(res.metrics.promising ? 0 : 1);
+}
+const only = args;
 const rows = [];
 for (const name of only.length ? only : NAMES) {
   const dir = CORPUS.map((c) => join(c, name)).find(existsSync);
