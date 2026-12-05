@@ -1,4 +1,5 @@
 import type { JsonSchema, RepomcpTool } from "../types.js";
+import { sanitizeSchema } from "./schema.js";
 import type { Surface } from "./types.js";
 
 const PLUMBING_PATH = /\((?:GET|HEAD) \/(?:openapi|swagger|api-docs|redoc|docs|favicon\.ico)(?:\.json|\.ya?ml)?[,)]/i;
@@ -44,7 +45,7 @@ function cleanSchema(schema: JsonSchema): JsonSchema {
       }),
   ) as JsonSchema["properties"];
   const required = (schema.required ?? []).filter((r) => props && r in props);
-  const out = { ...schema, properties: props } as JsonSchema;
+  const out = sanitizeSchema({ ...schema, properties: props } as JsonSchema);
   if (required.length) out.required = required;
   else delete out.required;
   return out;
@@ -67,7 +68,7 @@ export function refineTools(tools: RepomcpTool[]): { tools: RepomcpTool[]; dropp
       continue;
     }
     if (call) calls.add(call);
-    let name = t.name.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 64) || "tool";
+    let name = t.name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^[^A-Za-z]+/, (m) => `t${m.replace(/^_+/, "_")}`).slice(0, 64) || "tool";
     for (let n = 2; names.has(name); n++) name = `${name.slice(0, 60)}_${n}`;
     names.add(name);
     const mutates = Boolean(t.mutates);

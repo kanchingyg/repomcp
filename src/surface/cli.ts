@@ -50,24 +50,30 @@ function manifests(root: string, depth = 3): string[] {
   return out;
 }
 
-/** Entries of a TOML table like [project.scripts] or an inline `scripts = { a = "b" }`. */
+/** Entries of a TOML table, however it is spelled: a `[project.scripts]` header, an inline `scripts = { a = "b" }`, or dotted keys (`scripts.a = "b"`) in the parent table or at the top of the file. */
 export function tomlTableKeys(text: string, table: string): string[] {
   const keys: string[] = [];
-  const header = new RegExp(`^\\[${table.replace(/\./g, "\\.")}\\]\\s*$`, "m");
-  const hm = header.exec(text);
-  if (hm) {
-    for (const line of text.slice(hm.index + hm[0].length).split(/\r?\n/)) {
-      if (/^\s*\[/.test(line)) break;
-      const km = /^\s*["']?([\w.-]+)["']?\s*=/.exec(line);
-      if (km) keys.push(km[1]);
-    }
+  const segs = table.split(".");
+  const unq = (k: string) => k.replace(/^["']|["']$/g, "");
+  const sections: { path: string; body: string }[] = [{ path: "", body: "" }];
+  let cur = sections[0];
+  for (const line of text.split(/\r?\n/)) {
+    const hm = /^\s*\[(?!\[)\s*([^\]]+?)\s*\]\s*(?:#.*)?$/.exec(line);
+    if (hm) sections.push((cur = { path: hm[1].replace(/["'\s]/g, ""), body: "" }));
+    else if (/^\s*\[\[/.test(line)) sections.push((cur = { path: "[[]]", body: "" }));
+    else cur.body += `${line}\n`;
   }
-  const [parent, child] = [table.slice(0, table.lastIndexOf(".")), table.slice(table.lastIndexOf(".") + 1)];
-  const ph = new RegExp(`^\\[${parent.replace(/\./g, "\\.")}\\]\\s*$`, "m").exec(text);
-  if (ph) {
-    const section = text.slice(ph.index + ph[0].length).split(/^\s*\[/m)[0];
-    const inline = new RegExp(`^\\s*${child}\\s*=\\s*\\{([^}]*)\\}`, "m").exec(section);
-    if (inline) for (const m of inline[1].matchAll(/["']?([\w.-]+)["']?\s*=/g)) keys.push(m[1]);
+  const key = `("[^"]+"|'[^']+'|[\\w.-]+)`;
+  for (const sec of sections.filter((x) => x.path === table)) for (const m of sec.body.matchAll(new RegExp(`^\\s*${key}\\s*=`, "gm"))) keys.push(unq(m[1]));
+  // The table written from a parent: `scripts.a = ...` or `scripts = { a = ... }` under [project], or `project.scripts.a = ...` at the top.
+  for (let k = 0; k < segs.length; k++) {
+    const parent = segs.slice(0, k).join(".");
+    const rest = segs.slice(k).map((r) => r.replace(/\./g, "\\.")).join("\\s*\\.\\s*");
+    for (const sec of sections.filter((x) => x.path === parent)) {
+      for (const m of sec.body.matchAll(new RegExp(`^\\s*${rest}\\s*\\.\\s*${key}\\s*=`, "gm"))) keys.push(unq(m[1]));
+      const inline = new RegExp(`^\\s*${rest}\\s*=\\s*\\{([^}]*)\\}`, "m").exec(sec.body);
+      if (inline) for (const m of inline[1].matchAll(/["']?([\w.-]+)["']?\s*=/g)) keys.push(m[1]);
+    }
   }
   return [...new Set(keys)];
 }
@@ -81,6 +87,9 @@ export function consoleScripts(text: string, cfg: boolean): string[] {
   } else {
     const m = /console_scripts["']\s*:\s*\[([^\]]*)\]/s.exec(text);
     lines = [...(m?.[1] ?? "").matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
+    // entry_points given as an INI string: """[console_scripts]\nfoo = pkg:main"""
+    const ini = /\[console_scripts\]([^[]*)/.exec(text);
+    if (ini) lines.push(...ini[1].split(/\r?\n/));
   }
   const seen = new Set<string>();
   const out: string[] = [];
@@ -189,13 +198,19 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", asRelPath(rel)] });
     } else if (name === "package.json") {
       try {
-        const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean; scripts?: Record<string, string> };
+        const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean; scripts?: Record<string, string>; main?: string; dependencies?: Record<string, string> };
         const bins = typeof pkg.bin === "string" ? [basename(pkg.name ?? "cli")] : Object.keys(pkg.bin ?? {});
         const targets = typeof pkg.bin === "string" ? [pkg.bin] : Object.values(pkg.bin ?? {});
         const unbuilt = Boolean(pkg.scripts?.build) && targets.some((t) => !existsSync(join(dir, t)));
         // A pnpm workspace (catalog:/workspace: dependencies) cannot be installed by npm.
         const pm = existsSync(join(dirname(file), "pnpm-lock.yaml")) || existsSync(join(root, "pnpm-lock.yaml")) ? ["npx", "-y", "pnpm"] : ["npm"];
-        const prepare = unbuilt ? [[...pm, "install", "--ignore-scripts"], [...pm, "run", "build"]] : undefined;
+        // A package installed from a checkout has no node_modules until someone installs its dependencies; without them the bin dies on its first import.
+        const needsDeps = Object.keys(pkg.dependencies ?? {}).length > 0 && !existsSync(join(dir, "node_modules")) && !existsSync(join(root, "node_modules"));
+        // A package whose `main` output is not checked in and whose build is a Jake task (no `build` script) has the same problem.
+        const jake = existsSync(join(dir, "jakefile.js")) ? readFileSync(join(dir, "jakefile.js"), "utf8") : "";
+        const jakeTask = /\btask\(\s*['"]compile['"]/.test(jake) ? "compile" : /\btask\(\s*['"]build['"]/.test(jake) ? "build" : undefined;
+        const jakeBuild = !unbuilt && jakeTask && typeof pkg.main === "string" && !existsSync(join(dir, pkg.main)) ? [[...pm, "install", "--ignore-scripts"], ["npx", "jake", jakeTask]] : undefined;
+        const prepare = jakeBuild ?? (unbuilt ? [[...pm, "install", "--ignore-scripts"], [...pm, "run", "build"]] : needsDeps ? [[...pm, "install", "--ignore-scripts", "--omit=dev"]] : undefined);
         for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)], prepare });
       } catch {
         /* bad json */
@@ -206,7 +221,16 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       const nameIn = (sec: string) => /^\s*name\s*=\s*"([^"]+)"/m.exec(sec)?.[1];
       const bins = sections.filter((x) => /^\[\[bin\]\]/.test(x)).map(nameIn).filter((n): n is string => Boolean(n));
       const pkgName = nameIn(sections.find((x) => /^\[package\]/.test(x)) ?? "");
-      if (!bins.length && pkgName && existsSync(join(dir, "src", "main.rs"))) bins.push(pkgName);
+      if (pkgName && existsSync(join(dir, "src", "main.rs")) && !bins.includes(pkgName)) bins.unshift(pkgName);
+      // Auto-discovered binaries: src/bin/<name>.rs and src/bin/<name>/main.rs.
+      try {
+        for (const f of readdirSync(join(dir, "src", "bin"))) {
+          const n = f.replace(/\.rs$/, "");
+          if (!bins.includes(n) && (f.endsWith(".rs") || existsSync(join(dir, "src", "bin", f, "main.rs")))) bins.push(n);
+        }
+      } catch {
+        /* no src/bin */
+      }
       for (const bin of bins) out.push({ bin, ecosystem: "rust", dir, manifest: file, install: ["cargo", "install", "--path", rel] });
     } else if (name === "go.mod") {
       const mod = /^module\s+(\S+)/m.exec(text)?.[1];
@@ -217,8 +241,73 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
     }
   }
   // A Go or Rust CLI often has an npm wrapper of the same name: one command, the native one first.
-  const depth = (c: DeclaredCli) => relative(root, c.dir).split(/[\\/]/).filter(Boolean).length;
-  return out.filter((c, i) => SAFE_BIN.test(c.bin) && out.findIndex((o) => o.bin === c.bin) === i).sort((a, b) => depth(a) - depth(b));
+  const uniq = out.filter((c, i) => SAFE_BIN.test(c.bin) && out.findIndex((o) => o.bin === c.bin) === i);
+  const names = projectNames(root);
+  const readme = readmeText(root);
+  const score = new Map(uniq.map((c) => [c, mainScore(c, root, names, readme)]));
+  return uniq.sort((a, b) => score.get(b)! - score.get(a)!);
+}
+
+/** Directories that hold a repo's own tooling, demos and release plumbing, not its product. */
+export const HELPER_DIRS = new Set(["extra", "tools", "tool", "util", "utils", "contrib", "misc", "dev", "devtools", "hack", "support", "ci", "packaging", "release", "deploy", "docker", "playground", "demo", "demos", "sample", "samples", "website", "site", "resources", "assets", "internal", "build-tools", "maintainers", "debug", "dos", "windows"]);
+
+const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** What the repo calls itself: its folder, and the names its root manifests declare. */
+function projectNames(root: string): Set<string> {
+  const names = new Set<string>();
+  const add = (n?: string) => {
+    const v = normName((n ?? "").replace(/^@[^/]+\//, "").split("/").pop() ?? "");
+    if (v) names.add(v);
+  };
+  add(basename(resolve(root)).replace(/^.*__/, "").replace(/@[0-9a-f]{6,}$/, ""));
+  const read = (f: string) => {
+    try {
+      return readFileSync(join(root, f), "utf8");
+    } catch {
+      return "";
+    }
+  };
+  try {
+    add((JSON.parse(read("package.json") || "{}") as { name?: string }).name);
+  } catch {
+    /* bad json */
+  }
+  add(/^\s*name\s*=\s*["']([^"']+)["']/m.exec(read("pyproject.toml").split(/^\[(?!project\]|tool\.poetry\])/m)[0] ?? "")?.[1]);
+  add(/^\[package\][^[]*?^\s*name\s*=\s*"([^"]+)"/ms.exec(read("Cargo.toml"))?.[1]);
+  const mod = /^module\s+(\S+)/m.exec(read("go.mod"))?.[1];
+  if (mod) add(goBinName(mod));
+  const ac = /AC_INIT\(\s*\[?[^,\]]*\]?\s*,[^,]*,[^,]*,\s*\[?([\w.-]+)\]?/.exec(read("configure.ac"));
+  add(ac?.[1]);
+  add(/\bproject\(\s*([\w.-]+)/i.exec(read("CMakeLists.txt"))?.[1]);
+  add(/\bproject\(\s*['"]([\w.-]+)/.exec(read("meson.build"))?.[1]);
+  return names;
+}
+
+/** What the README shows in code (fenced blocks and inline spans): the commands it tells people to type. */
+function readmeText(root: string): string {
+  for (const f of ["README.md", "README.rst", "README.txt", "README", "readme.md"]) {
+    try {
+      const text = readFileSync(join(root, f), "utf8").slice(0, 300_000);
+      return [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g), ...text.matchAll(/`([^`\n]+)`/g), ...text.matchAll(/^(?: {4}|\t|::\s*\n\s+)(.+)$/gm)].map((m) => m[1]).join("\n");
+    } catch {
+      /* next */
+    }
+  }
+  return "";
+}
+
+/** Which declared command is the product: its name is the project's, the README talks about it most, it sits near the root and outside helper folders. */
+function mainScore(c: DeclaredCli, root: string, names: Set<string>, readme: string): number {
+  const parts = relative(root, c.dir).split(/[\\/]/).filter(Boolean);
+  const bin = normName(c.bin);
+  let score = -parts.length * 5;
+  if (names.has(bin)) score += 50;
+  else if ([...names].some((n) => n.length > 2 && (n.startsWith(bin) || n.endsWith(bin) || bin.startsWith(n)) && bin.length > 1)) score += 15;
+  if (parts.some((p) => HELPER_DIRS.has(p.toLowerCase()))) score -= 500;
+  const esc = c.bin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  score += Math.min(300, (readme.match(new RegExp(`(?<![\\w-./])${esc}(?![\\w-])`, "g")) ?? []).length * 3);
+  return score;
 }
 
 /** A bin name is a bare command name. Anything with path characters could point at a file the repo ships. */

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { join, relative } from "node:path";
-import { cliSurface, findDeclaredClis, installCli, isToolDirBinary, trustedBinary } from "./cli.js";
+import { HELPER_DIRS, cliSurface, findDeclaredClis, installCli, isToolDirBinary, trustedBinary } from "./cli.js";
 import { declaresMcp, mcpSurface } from "./mcp.js";
 import { loadSpecs, openApiSurface } from "./openapi.js";
 import { refineSurface } from "./essence.js";
@@ -21,6 +21,7 @@ export type DetectOptions = {
   fetchImpl?: typeof fetch;
 };
 
+const PRODUCT_DIRS = new Set(["packages", "apps", "cmd", "cli", "bin", "crates", "src", "app"]);
 const UI_EXT = /\.(tsx|jsx|vue|svelte|astro)$/i;
 const UI_DEPS = ["react", "react-dom", "vue", "svelte", "@sveltejs/kit", "astro", "next", "nuxt", "solid-js", "@angular/core", "expo", "react-native", "electron", "@tauri-apps/api", "preact"];
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "target", ".wrangler", "vendor", "coverage"]);
@@ -97,8 +98,14 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)" });
       continue;
     }
+    // A GUI app's own repo verdict wins over a helper CLI in a side folder (extra/, tools/, a demo): that command is not the product.
+    const parts = relative(root, cli.dir).split(/[\\/]/).filter(Boolean);
+    if (isApp && parts.length && (parts.some((p) => HELPER_DIRS.has(p.toLowerCase())) || !PRODUCT_DIRS.has(parts[0].toLowerCase())) && !declaresMcp(cli.dir, cli.bin)) {
+      skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "a helper command inside a GUI app's repo, not the app's interface" });
+      continue;
+    }
     // One CLI is served; crawling every other bin of the repo (helper scripts, tools) only costs time. A native MCP server is still looked at.
-    if (surfaces.some((s) => (s.kind === "cli" || s.kind === "mcp") && s.tools.length) && !declaresMcp(cli.dir, cli.bin)) {
+    if (surfaces.some((s) => (s.kind === "cli" || s.kind === "mcp") && (s.tools.length || !s.executable)) && !declaresMcp(cli.dir, cli.bin)) {
       skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "another CLI of this repo is served first (use --path to serve this one)" });
       continue;
     }

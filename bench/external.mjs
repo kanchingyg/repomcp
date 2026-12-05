@@ -142,7 +142,7 @@ async function runOne(bin, e, mock) {
       // Real-command smoke (CLI repos, default profile): a read-only tool that is not the help/usage text, with the labelled arguments or none.
       if (e.kind === "cli" && p.id === "default") {
         const given = e.real?.args ?? {};
-        const real = full.find((t) => !t.mutates && !/_(usage|help)$/.test(t.name) && (t.inputSchema?.required ?? []).every((k) => k in given));
+        const real = full.find((t) => !t.mutates && !/_(usage|help|version)$/.test(t.name) && (t.inputSchema?.required ?? []).every((k) => k in given));
         if (!real) out.real = "none";
         else {
           const a = JSON.parse(JSON.stringify(given).replaceAll("{MOCK}", mock.url).replaceAll("{DIR}", dir));

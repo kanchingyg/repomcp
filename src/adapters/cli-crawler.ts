@@ -108,13 +108,28 @@ export function resolveCliBinary(binary: string, trusted = false): string {
 }
 
 /** An error line is not help: "unknown argument: --help", "error: unrecognized option". */
+const CRASH = /Traceback \(most recent call last\)|^\s+at .+\(.*:\d+:\d+\)|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)|ModuleNotFoundError|thread '.*' panicked|^panic: |error while loading shared libraries|Segmentation fault|command not found/im;
+
+function looksCrashed(text: string): boolean {
+  return CRASH.test(text) && !/^\s*(?:usage|options?|commands?|flags?)\b/im.test(text);
+}
+
 export function looksLikeHelp(text: string): boolean {
+  // A program that dies on startup (missing dependency, broken install) prints a stack, not a command list.
+  if (looksCrashed(text)) return false;
   return !/^(?:[\w.-]+:\s*)?(?:error:?\s*)?(?:unknown|unrecognized|invalid|illegal|unexpected|no such)\b[^\n]*$/i.test(text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "");
 }
 
 function mergeOutput(stdout: string, stderr: string): string {
   const parts = [stdout, stderr].map((s) => s.trim()).filter(Boolean);
   return parts.join("\n");
+}
+
+/** True when the program dies on startup (missing dependency, broken install): there is nothing to describe, only to fix. */
+function crashesOnStart(binary: string, timeoutMs: number): boolean {
+  const r = spawnSyncSafe(binary, ["--help"], timeoutMs);
+  const text = r ? stripAnsi(mergeOutput(r.stdout, r.stderr)) : "";
+  return r !== null && r.code !== 0 && looksCrashed(text);
 }
 
 function runHelpSync(
@@ -227,6 +242,14 @@ export function unbox(help: string): string {
     .join("\n");
 }
 
+/** One argument per token in a usage line: `<jq filter>` and `[data variables ...]` are each one argument whose label has spaces; a trailing `...` only says "repeatable". */
+function oneToken(usage: string): string {
+  return usage
+    .replace(/\s*(?:\.{3}|\u2026)/g, "")
+    .replace(/<([^<>]*\s[^<>]*)>/g, (_m, l: string) => `<${l.trim().replace(/\s+/g, "_")}>`)
+    .replace(/\[(?!-)([^[\]|]*\s[^[\]|]*)\]/g, (_m, l: string) => `[${l.trim().replace(/\s+/g, "_")}]`);
+}
+
 export function parseHelpText(help: string): ParsedHelp {
   const lines = unbox(help).split(/\r?\n/);
   const subcommands: string[] = [];
@@ -263,7 +286,8 @@ export function parseHelpText(help: string): ParsedHelp {
       if (trimmed === "" || /^options?:/i.test(trimmed) || /^flags?:/i.test(trimmed) || /^arguments?:/i.test(trimmed)) {
         inCommands = false;
       } else {
-        const cmdMatch = line.match(/^\s{2,}([\w:@.-]+)\s{2,}/) ?? line.match(/^\s{2,}([\w:@.-]+)\s+/);
+        // A name followed by a single space is a command only when it is lowercase: a capitalised word there starts a sentence ("Get help for commands with ...").
+        const cmdMatch = line.match(/^\s{2,}([\w:@.-]+)\s{2,}/) ?? line.match(/^\s{2,}([a-z0-9@:._-][\w:@.-]*)\s+/);
         if (cmdMatch && (cmdIndent < 0 || line.search(/\S/) === cmdIndent)) {
           if (cmdIndent < 0) cmdIndent = line.search(/\S/);
           const name = cmdMatch[1].replace(/[:,]+$/, "");
@@ -322,7 +346,7 @@ export function parseHelpText(help: string): ParsedHelp {
 
     if (/^usage:/i.test(trimmed)) {
       // `<jq filter>` is one argument whose label has a space.
-      const usageBody = trimmed.replace(/^usage:\s*/i, "").replace(/<([^<>]*\s[^<>]*)>/g, (_m, l: string) => `<${l.trim().replace(/\s+/g, "_")}>`);
+      const usageBody = oneToken(trimmed.replace(/^usage:\s*/i, ""));
       const tokens = usageBody.split(/\s+/);
       let pastBinary = false;
       for (const tok of tokens) {
@@ -358,7 +382,7 @@ export function parseHelpText(help: string): ParsedHelp {
 
   if (positionals.length === 0) {
     const at = lines.findIndex((l) => /^usage:/i.test(l.trim()));
-    const usageLine = (at < 0 ? undefined : lines[at].trim().replace(/^usage:\s*/i, "") || lines.slice(at + 1).find((l) => l.trim())?.trim())?.replace(/<([^<>]*\s[^<>]*)>/g, (_m, l: string) => `<${l.trim().replace(/\s+/g, "_")}>`);
+    const usageLine = oneToken((at < 0 ? undefined : lines[at].trim().replace(/^usage:\s*/i, "") || lines.slice(at + 1).find((l) => l.trim())?.trim()) ?? "");
     if (usageLine) {
       USAGE_POSITIONAL_RE.lastIndex = 0;
       let m: RegExpExecArray | null;
@@ -605,6 +629,8 @@ export function runBinaryAsync(
   });
 }
 
+const HELPER_SUB = /^(?:help|completions?|__complete\w*|man|mangen)$/i;
+
 type CrawlNode = {
   path: string[];
   help: string;
@@ -643,6 +669,8 @@ function crawlNodes(
 
     if (level >= depth) continue;
     for (const sub of parsed.subcommands) {
+      // `help <command>` and completion helpers repeat the real commands; crawling them doubles the tool list.
+      if (HELPER_SUB.test(sub)) continue;
       queue.push({ path: [...path, sub], level: level + 1 });
     }
   }
@@ -704,7 +732,7 @@ export async function crawlCliBinary(
 
   let nodes = crawlNodes(resolvedBinary, depth, timeoutMs);
   // No usable help: still one tool, described by the manifest, with no arguments.
-  if (nodes.length === 0 && opts?.about) nodes = [{ path: [], help: "", parsed: { subcommands: [], flags: [], positionals: [] } }];
+  if (nodes.length === 0 && opts?.about && !crashesOnStart(resolvedBinary, timeoutMs)) nodes = [{ path: [], help: "", parsed: { subcommands: [], flags: [], positionals: [] } }];
   if (nodes.length === 0) {
     return { tools: [], handlers: {} };
   }
@@ -742,9 +770,9 @@ export async function crawlCliBinary(
     handlers[tool.name] = Object.keys(force).length ? (args) => run({ ...args, ...force }) : run;
   }
 
-  // A program that only has write tools still answers `--version`: a fixed, read-only call that proves the binary runs.
+  // Any program that answers `--version` gets a fixed, read-only call that proves the binary runs, unless it already has a plain version command.
   const rootFlag = nodes.find((n) => n.path.length === 0)?.parsed.flags.find((f) => f.name === "version" && !f.takesValue && (f.long || f.short));
-  if (rootFlag && tools.length && tools.every((t) => t.mutates)) {
+  if (rootFlag && tools.length && !tools.some((t) => !t.mutates && /(^|_)version$/.test(t.name) && !(t.inputSchema.required ?? []).length)) {
     const bin = resolvedBinary.split(/[/\\]/).pop() ?? "cli";
     const name = `${sanitizeToolPart(bin)}_version`;
     if (!tools.some((t) => t.name === name)) {
