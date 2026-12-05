@@ -28,27 +28,35 @@ In order of evidence (each candidate is scored; the winner is served only when i
 | Surface | Looks like | Tools |
 |---|---|---|
 | OpenAPI spec | `openapi.json/yaml` outside test dirs | one per operation |
-| Declared CLI | `bin` in package.json, `[project.scripts]`, Cargo/Go mains, C builds | one per command (help is crawled) |
-| Single script | a `.py` with argparse/click/typer, a `.sh` that handles `-h/--help`, a `.js` with commander/yargs | its options |
+| Declared CLI | `bin` in package.json, `[project.scripts]`, Cargo/Go mains, C builds | one per command (options read from the source, or `--help` crawled once the command is installed). A repo that declares up to three commands serves all of them (`cli_<bin>_<command>`) |
+| Single script | a `.py` with argparse/optparse/click/typer/docopt, a `.js` with commander/yargs/`parseArgs`, a `.sh` with getopts, `case "$1"` or a usage block | its options |
+| Script collection | several such scripts (also in subfolders) and no package manifest | each script is its own tool (`cli_<script>`), so a repo of small scripts is not one weak guess |
 | Task runner | `Makefile`, `justfile`, `package.json` scripts | one per task (`make_deploy`, `npm_status`); chores like build/test/lint are left out |
 | HTTP routes | Express/Hono/Fastify, Flask/FastAPI, Go routers, Next/Astro/SvelteKit, Rocket/Actix | one per route (no schemas) |
 
-Anything that runs the repo's code to read it (`--help` of a script, a CLI that must be built) waits for `--install`. A script that never mentions `--help` handling is not run at all: asking for help could execute it. Tasks that do not read as read-only (`deploy`, `backup`) stay hidden until `--allow-write`.
+**Inspecting never runs repo code unless you pass `--install`.** `inspect`, `tools`, `describe` and `add` read a script's or a CLI's options from its source text and execute nothing:
+
+| Language | Read from |
+|---|---|
+| Python | the syntax tree (`python3 -I`, `ast.parse` only, the file is never imported): argparse (subparsers, groups, parents), optparse, click (groups, options, arguments), typer (`run`, commands, `Annotated`), docopt docstrings |
+| JavaScript | commander, yargs, `util.parseArgs` call sites |
+| Go | `flag`/`pflag` calls and cobra commands (`Use`, `Short`, `Flags()`, `AddCommand`) |
+| Rust | clap derive (`Parser`, `Args`, `Subcommand`, `ValueEnum`, doc comments) |
+| Shell | `getopts`, `case "$1"` options and subcommands, usage heredocs/echo, `#$1 : ...` header comments |
+
+The one thing that runs code is `tools/call` (and `repomcp call`), and only the script or command the agent named, with the arguments it gave. A compiled or packaged CLI that is not installed is listed from its sources; calling it says it is missing, and `--install` (uv, npm, cargo, go: the repo's own build code, trusted repos only) builds it. When the options cannot be read from the source (a hand-rolled `sys.argv` menu, a wrapper that forwards to another program), the script waits for `--install`, which runs `<script> --help` once. Tasks that do not read as read-only (`deploy`, `backup`) stay hidden until `--allow-write`.
 
 ## Example: a 20-line script becomes a tool
 
-`examples/download_done.py` checks whether a download folder stopped growing (argparse, standard library only).
+`examples/download_done.py` checks whether a download folder stopped growing (argparse, standard library only). No `--install`: its options are read from the source and the script does not run until a tool call.
 
 ```
 $ repomcp inspect examples
-fit: no  kind: cli  download_done (script) was found but serves nothing yet: ... Rerun with --install: repomcp then runs `python3 download_done.py --help` ...
-$ repomcp inspect examples --install        # runs the script's --help once: trusted code only
-fit: yes  kind: cli  Single script (download_done.py) with 2 commands.
-$ repomcp tools examples --install
+fit: yes  kind: cli  Single script (download_done.py) with 1 commands.
+$ repomcp tools examples
 r cli_download_done(wait?, folder)  Report whether a download folder stopped growing
-r download_done_usage(command?)  Show the usage text of download_done, or of one subcommand (read-only)
-$ repomcp add examples --for claude --install
-claude mcp add examples -- npx -y @kanchingyg/repomcp serve /path/to/examples --install
+$ repomcp add examples --for claude
+claude mcp add examples -- npx -y @kanchingyg/repomcp serve /path/to/examples
 ```
 
 The agent then sees `cli_download_done` and calls it like any tool (tested through a stdio session):
@@ -169,7 +177,7 @@ Every API call a served tool makes goes through one guarded fetch:
 | `--budget <tokens>` | context budget for `tools/list` + instructions (or `REPOMCP_BUDGET`); see below |
 | `--allow-write` / `--dry-run` | expose state-changing tools / do not execute them |
 | `--inspect-budget <ms>` | stop probing the repo after this long (default 10000, `0` = no limit, or `REPOMCP_INSPECT_BUDGET_MS`); the result says it is partial |
-| `--install` | install a declared CLI that is not on PATH (uv, npm, cargo, go). This runs the repo's own build code: trusted repos only |
+| `--install` | build and install a declared CLI that is not on PATH (uv, npm, cargo, go), and run a script's `--help` when its options cannot be read from the source. This runs the repo's own code: trusted repos only. Not needed for scripts and CLIs whose options can be read statically |
 | `--allow-private` / `--trust-spec-servers` | let calls reach private addresses / send credentials to the host the spec names |
 | `--http [--port N] [--host H] [--token T] [--allow-origin O]` | serve over HTTP (see Remote use) |
 | `--refresh` | re-fetch a cached remote target |
@@ -191,12 +199,12 @@ With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code"
 
 - It guesses. Routes found by scanning code have no schemas; prefer a spec. Rust attribute routes (Rocket/Actix) come without their mount prefix.
 - GUI apps, TUI apps and plain libraries are "not a fit"; so are repos that already are an MCP server (`already-mcp`, with the command to use). A product that only has an MCP mode (an API server, an MCP-to-OpenAPI proxy) is judged by its real purpose.
-- Reading a CLI's or script's options runs the repo's code, so it needs `--install`, and slow CLIs are cut off after 10 s (`--inspect-budget`). A CLI that needs a toolchain this machine lacks (Zig, a browser, a database) is reported as not a fit with the cause in the hints, never as a fit with 0 tools.
+- Static reading is a guess too: options built at run time (loops that register flags, plugins, wrappers that forward `--help`), argparse parents imported from another file and hand-parsed `sys.argv` are missed, and the script then waits for `--install`. Global options placed before a subcommand are not offered on the subcommand tools. A script collection also lists runnable scripts that have no option parser as a tool with free `args`. Crawled CLIs (after `--install`) are cut off after 10 s (`--inspect-budget`); a CLI that needs a toolchain this machine lacks (Zig, a browser, a database) and was asked to install is reported as not a fit with the cause in the hints, never as a fit with 0 tools.
 - Verdicts are precision-first: each surface is scored from evidence and the winner is served only when it is clearly ahead; otherwise `fit: ambiguous` lists the candidates and the flags that pick each.
 - Remote targets are cached in the OS temp dir; no OAuth flows; a spec URL must be public https.
 
 ### How well it works
 
-Measured on 96 public repos (`bench/`, details and caveats in `bench/README.md`): 100% verdict on the 30 tuning and 11 holdout repos, 95-96% on the two later sets, but those two were tuned on. The last numbers on repos that had never been looked at (fresh3, first run) were **72% verdict, 60% tool-list sanity, 60% smoke**, and generalization since then is unmeasured. Expect a miss on roughly one unfamiliar repo in four to five; `inspect` and `tools` are cheap, so look before you `add`. Single scripts, task runners and one-file utilities are covered by tests, not by a pinned benchmark.
+Measured on 96 public repos (`bench/`, details and caveats in `bench/README.md`): 100% verdict on the 30 tuning and 11 holdout repos, 95-96% on the two later sets, but those two were tuned on. The last numbers on repos that had never been looked at (fresh3, first run) were **72% verdict, 60% tool-list sanity, 60% smoke**, and generalization since then is unmeasured. Expect a miss on roughly one unfamiliar repo in four to five; `inspect` and `tools` are cheap, so look before you `add`. Tiny repos (single scripts, script collections, one-file utilities) have their own sets (`bench/README.md`): `niche`, first run 70% verdict and 40% smoke, then 100% / 40% after static option extraction (seen, so it only shows the fixes work); `niche2`, 10 new repos picked by a rule committed before looking, one run: **80% verdict, 86% tool-list sanity, 57% smoke** (two misses, both discussed there). Smoke is low mostly because a tiny CLI that only writes has no read-only call to try.
 
 MIT.

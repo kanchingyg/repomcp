@@ -75,6 +75,27 @@ Two things changed how the numbers read:
 
 Other changes behind the numbers: MCP-server detection by dependency, name, keywords, `server.json` and the README's `mcpServers` snippet; TUI apps, benchmark/demo routes and few-route test code no longer score as interfaces; single scripts, Makefile/justfile/npm-script tasks and one-file HTTP utilities are served (covered by `test/niche.test.ts`, not by pinned repos); inspection has a 10 s budget with partial results.
 
-## Niche set (2026-12-05)
+## Niche set (2026-12-05, first run)
 
 `NICHE=1 node bench/eval.mjs --external`: 10 tiny public repos (<= 20 files) picked by `bench/niche-select.sh` (written and committed before any candidate was looked at; three amendments, each before cloning, are listed in the script), labelled from each README, pinned by commit, run once. Result in `niche-result.md`.
+
+### Niche set, rerun after static option extraction (seen)
+
+`niche-result.md` is the first run (2026-12-05, before static extraction): verdict 70%, smoke 40%. `niche-rerun-result.md` is the same 10 repos after repomcp learned to read options from source (`NICHE=1 node bench/eval.mjs --external`): **verdict 100%, sanity 100%, smoke 40%**. This set is seen: it was looked at before the fixes (gittools' shell scripts and the script-collection rule were tuned on it), so it measures that the fixes work, not how well they generalize.
+
+Two honesty notes. (1) The `web3astral` label was wrong and is corrected in `corpus.json` (was `library/no`; it is a hardhat project whose `package.json` scripts are a task runner, which repomcp serves by design; the old label counted as a miss in the first run, which is why that run's 70% would be 80% with the corrected label). The correction was made after the first run, on the owner's note. (2) Smoke stays 40% because the label convention is `@readonly` with no arguments: `mpo` and `reachability-checker` now expose their real required positionals (so the empty call is rejected, correctly) and `gittools` has only writing tools (its three scripts write files). That measures the label convention, not tool quality.
+
+## Niche2 (unseen, 2026-12-05)
+
+`NICHE2=1 node bench/eval.mjs --external`: 10 tiny repos (<= 20 files) picked by `bench/niche2-select.sh`, a rule written and committed (ebbfd3c) before any candidate was looked at and before the static extraction was written (pairs of keyword and language different from the niche set's; second eligible result by stars; fallback pass written in the script). Labelled from each README before the first run (commit "bench: niche2 set"), run once: `niche2-result.md`.
+
+**First run: verdict 80% (8/10), tool-list sanity 86%, smoke 57%**, no leaks, median inspect 0.4 s. The two misses:
+
+- `utm` (labelled `library/no`): the README documents a Python library, but `pyproject.toml` declares a console script `utm-converter` with `latlon` and `utm` subcommands, and repomcp served it. The README-derived label is the one that is wrong here; it is kept as written.
+- `mitool` (labelled `cli/fit`): the README says `mitool`; the program is an interactive menu that reads `sys.argv[1]` by hand, so there are no options to read and repomcp says "not a fit". Arguably the right answer, the label stays.
+
+After looking at the first run, one generic fix was made (`niche2-after-fixes-result.md`): in a script collection, runnable scripts without an option parser (shebang or executable bit) become a tool with free `args` (macadmin-scripts went from 1 tool to the 3 its README names), and one-line shell `usage(){ ...; }` functions no longer swallow the rest of the file. Verdict, sanity and smoke did not change, and niche2 is seen from that point on.
+
+### Earlier sets after the change (one run each)
+
+Tuning 97% verdict (29/30), sanity 100%, smoke 100%; holdout 100% verdict, sanity 100%, smoke 100%. The one tuning miss is `context7`: ambiguous between its CLI and an OpenAPI file, relabelled `already-mcp` by the owner on 2026-12-05; the same inspect at 9356be1 (before this change) gives the same ambiguous answer, so it is not a regression.
