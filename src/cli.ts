@@ -16,6 +16,7 @@ import { parseRemoteTarget, resolveRemoteTarget } from "./adapters/remote-target
 import { detectRepo } from "./surface/detect.js";
 import { buildToolset, serve, verdictReport, type ServeOptions } from "./surface/serve.js";
 import type { SurfaceKind } from "./surface/types.js";
+import { reexecWithProxy } from "./proxy.js";
 
 const AGENT_COMMANDS = new Set(["inspect", "tools", "call", "serve"]);
 
@@ -277,7 +278,7 @@ const isMain =
     process.argv[1]?.includes("cli") || process.argv[1]?.endsWith("repomcp");
 if (isMain && process.argv.length > 2) {
     const sub = process.argv.slice(2);
-    if (sub[0] !== "test") {
+    if (sub[0] !== "test" && !reexecWithProxy(sub)) {
         void runCli(sub);
     }
 }
