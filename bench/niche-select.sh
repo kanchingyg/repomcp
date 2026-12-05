@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 used=" $(grep -o '"repo": *"[^"]*"' corpus.json | cut -d'"' -f4 | tr 'A-Z' 'a-z' | tr '\n' ' ')"
-pairs=("status checker|Python" "check status|Shell" "uptime check|JavaScript" "checker|Go" "tasks|Makefile" "recipes|Just" "script utility|Python" "notify|Shell" "monitor|JavaScript" "cli utility|Go")
+pairs=("status checker|Python" "check status|Shell" "uptime check|JavaScript" "checker|Go" "tasks|Makefile" "recipes|Just" "tool|Shell" "script utility|Python" "notify|Shell" "monitor|JavaScript" "cli utility|Go")
 for p in "${pairs[@]}"; do
   k=${p%|*}; l=${p#*|}; skip=3; stars=10
   [ "${PASS:-1}" = 2 ] && { skip=1; stars=2; }
@@ -26,3 +26,4 @@ done
 # Amendment (before any repo was cloned or read; the API tree endpoint is blocked in this sandbox): file count and sha come from a shallow git clone.
 # Amendment 2 (pairs that found nothing in pass 1: python status, js uptime, Makefile, Just): PASS=2 reruns with stars:>2 and the first eligible result instead of the 3rd.
 # Pass 2 picks are used only for the pairs that are empty in pass 1; the used list is shared.
+# Amendment 3: the Just pair stayed empty in both passes; it is replaced by the pair 'tool|Shell' run with PASS=2 rules (first eligible result).
