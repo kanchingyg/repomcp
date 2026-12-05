@@ -458,7 +458,10 @@ export function buildRequest(
       if (p.in === "path") throw new Error(`Missing required path parameter "${p.name}"`);
       continue;
     }
-    if (p.in === "path") path = path.replace(`{${p.name}}`, encodeURIComponent(String(v)));
+    if (p.in === "path") {
+      if (/^\.{1,2}$/.test(String(v))) throw new Error(`Path parameter "${p.name}" may not be "." or ".." (it would climb out of the endpoint)`);
+      path = path.replace(`{${p.name}}`, encodeURIComponent(String(v)));
+    }
     else if (p.in === "query") {
       if (Array.isArray(v)) {
         if (p.joiner) query.set(p.name, v.join(p.joiner));

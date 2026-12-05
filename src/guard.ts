@@ -59,7 +59,7 @@ export type Guard = {
 /**
  * fetch for API calls made on behalf of an agent.
  * - Only the pinned base origin is reachable (a spec path can not switch host).
- * - Private, loopback and metadata addresses are refused unless allowPrivate or the base itself is private.
+ * - Private, loopback and metadata addresses are refused unless allowPrivate, or the operator named the (private) base URL themselves.
  * - Credentials (REPOMCP_AUTH*, REPOMCP_HEADERS, Authorization, Cookie) go only to a trusted base origin, never on a redirect to another origin.
  * - Redirects are followed by hand; response size is capped.
  */
@@ -87,8 +87,8 @@ export function createGuard(opts: { allowPrivate?: boolean; env?: NodeJS.Process
       const same = url.origin === base.origin;
       if (hop === 0 && !same) throw new Error(`repomcp: blocked request to ${url.origin}, outside the API base ${base.origin} (a spec path tried to change the host)`);
       if (hop === 0 && !url.pathname.startsWith(base.pathname.replace(/\/$/, "") + "/") && url.pathname !== base.pathname) throw new Error("repomcp: blocked request outside the API base path");
-      if (!opts.allowPrivate && !(same && isPrivateAddress(base.hostname)) && (await resolvesPrivate(url.hostname)))
-        throw new Error(`repomcp: blocked request to private or metadata address ${url.hostname} (use --allow-private to permit)`);
+      if (!opts.allowPrivate && !(same && trusted && isPrivateAddress(base.hostname)) && (await resolvesPrivate(url.hostname)))
+        throw new Error(`repomcp: blocked request to private or metadata address ${url.hostname} (if you mean it, pass --base-url for it or --allow-private)`);
       if (!same || !trusted) scrub(url, headers);
       const res = await real(url, { ...init, method, body, headers, redirect: "manual" });
       const loc = res.headers.get("location");

@@ -31,6 +31,7 @@ export const USAGE = `repomcp: turn any repo's API, spec or CLI into tools for a
 Output     terse text by default; --json = full JSON; --raw = untouched upstream body (call)
 Choose     --surface openapi|cli|routes  --spec <file>  --path <subdir>  --base-url <url>
 Safety     writes are off unless --allow-write; --dry-run; --refresh re-fetches a remote target
+           --install runs the repo's own build code (uv/npm/cargo/go): only on repos you trust
            API calls stay on the API's own host and never reach private/metadata addresses unless --allow-private;
            REPOMCP_AUTH is sent only to a --base-url you gave (or with --trust-spec-servers)
 Env        REPOMCP_AUTH, REPOMCP_AUTH_<SCHEME>, REPOMCP_HEADERS='{"X-Key":"v"}', REPOMCP_BASE_URL, GITHUB_TOKEN

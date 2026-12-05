@@ -222,6 +222,24 @@ export async function handleRpc(msg: JsonRpcMessage, o: McpOptions): Promise<Jso
   }
 }
 
+/** Splits a stream into newline-delimited lines; a line over `max` chars without a newline is dropped and reported. */
+export function lineSplitter(onLine: (line: string) => void, onOverflow: () => void, max = MAX_LINE_BYTES): (chunk: string) => void {
+  let buffer = "";
+  return (chunk) => {
+    buffer += chunk;
+    let i: number;
+    while ((i = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, i).trim();
+      buffer = buffer.slice(i + 1);
+      if (line) onLine(line);
+    }
+    if (buffer.length > max) {
+      buffer = "";
+      onOverflow();
+    }
+  };
+}
+
 /** stdio transport: newline-delimited JSON-RPC on stdin/stdout. */
 export function startMcpServer(o: McpOptions): void {
   const stdout = process.stdout.write.bind(process.stdout);
@@ -229,27 +247,19 @@ export function startMcpServer(o: McpOptions): void {
   process.stdout.write = ((chunk: string | Uint8Array) => process.stderr.write(chunk)) as typeof process.stdout.write;
   const send = (r: JsonRpcResponse) => stdout(`${JSON.stringify(r)}\n`);
   process.stdin.setEncoding("utf8");
-  let buffer = "";
-  process.stdin.on("data", (chunk: string) => {
-    buffer += chunk;
-    if (buffer.length > MAX_LINE_BYTES && !buffer.includes("\n")) {
-      buffer = "";
-      send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Message too large" } });
-      return;
-    }
-    let i: number;
-    while ((i = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, i).trim();
-      buffer = buffer.slice(i + 1);
-      if (!line) continue;
-      let msg: JsonRpcMessage;
-      try {
-        msg = JSON.parse(line) as JsonRpcMessage;
-      } catch {
-        send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-        continue;
-      }
-      void handleRpc(msg, o).then((r) => r && send(r));
-    }
-  });
+  process.stdin.on(
+    "data",
+    lineSplitter(
+      (line) => {
+        let msg: JsonRpcMessage;
+        try {
+          msg = JSON.parse(line) as JsonRpcMessage;
+        } catch {
+          return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+        }
+        void handleRpc(msg, o).then((r) => r && send(r));
+      },
+      () => send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Message too large" } }),
+    ),
+  );
 }
