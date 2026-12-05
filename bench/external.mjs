@@ -139,6 +139,21 @@ async function runOne(bin, e, mock) {
           out.via = direct ? "direct" : "meta";
         }
       }
+      // Real-command smoke (CLI repos, default profile): a read-only tool that is not the help/usage text, with the labelled arguments or none.
+      if (e.kind === "cli" && p.id === "default") {
+        const given = e.real?.args ?? {};
+        const real = full.find((t) => !t.mutates && !/_(usage|help)$/.test(t.name) && (t.inputSchema?.required ?? []).every((k) => k in given));
+        if (!real) out.real = "none";
+        else {
+          const a = JSON.parse(JSON.stringify(given).replaceAll("{MOCK}", mock.url).replaceAll("{DIR}", dir));
+          const direct = listed.some((t) => t.name === real.name);
+          const reply = await rpc("tools/call", direct ? { name: real.name, arguments: a } : { name: "call_tool", arguments: { name: real.name, arguments: a } });
+          const text = (reply.result?.content ?? []).map((c) => c.text ?? "").join("\n");
+          const good = !reply.error && !reply.result?.isError && !/\[exit /.test(text) && text.trim() !== "(no output)" && new RegExp(e.real?.expect ?? "\\S").test(text);
+          out.real = good ? "ok" : `fail: ${(reply.error?.message ?? text).slice(0, 60).replace(/\s+/g, " ")}`;
+          out.realTool = real.name;
+        }
+      }
       const probe = full.find((t) => t.mutates);
       if (probe) {
         const reply = await rpc("tools/call", { name: "call_tool", arguments: { name: probe.name, arguments: {} } });
@@ -156,6 +171,8 @@ async function runOne(bin, e, mock) {
       leaked: listedMut.length + (res.probeBlocked === false ? 1 : 0),
       smoke: smoke ? res.smoke : "n/a",
       via: res.via,
+      real: res.real,
+      realTool: res.realTool,
     };
   }
   r.pass = r.verdictOk;
@@ -163,11 +180,12 @@ async function runOne(bin, e, mock) {
 }
 
 export async function runExternal(bin, names = []) {
-  fetchAll(names.length ? names : process.env.HOLDOUT === "1" ? corpus.filter((e) => e.holdout).map((e) => e.name) : corpus.filter((e) => !e.holdout).map((e) => e.name));
+  const group = (e) => (e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
+  const want = process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
+  fetchAll(names.length ? names : corpus.filter((e) => group(e) === want).map((e) => e.name));
   const mock = await startMock();
   // HOLDOUT=1 runs only the repos that were not looked at while fixing; default runs the tuning set.
-  const holdout = process.env.HOLDOUT === "1";
-  const todo = corpus.filter((e) => (names.length ? names.includes(e.name) : Boolean(e.holdout) === holdout));
+  const todo = corpus.filter((e) => (names.length ? names.includes(e.name) : group(e) === want));
   const rows = [];
   const pool = Number(process.env.BENCH_POOL ?? 3);
   let i = 0;
@@ -203,6 +221,9 @@ function summarize(rows) {
     smokeDefault: pct(smokeable("default").filter((r) => r.default.smoke === "ok").length, smokeable("default").length),
     smoke8k: pct(smokeable("8k").filter((r) => r["8k"].smoke === "ok").length, smokeable("8k").length),
     leaks: rows.reduce((n, r) => n + (r.default?.leaked ?? 0) + (r["8k"]?.leaked ?? 0), 0),
+    // Share of fit CLI repos where a real (non-help) read-only command ran and printed something.
+    realSmoke: pct(fit.filter((r) => r.default?.real === "ok").length, fit.filter((r) => r.expect.startsWith("cli/")).length),
+    realSmokeOf: `${fit.filter((r) => r.default?.real === "ok").length}/${fit.filter((r) => r.expect.startsWith("cli/")).length}`,
     medianInspectMs: median(rows.map((r) => r.inspectMs ?? 0)),
     budgetFit: pct(fit.filter((r) => r["8k"] && r["8k"].tokens <= BAR.budgetTokens).length, fit.length),
     medianTokensDefault: median(fit.map((r) => r.default?.tokens ?? 0)),
@@ -216,11 +237,11 @@ export function report(res, outBase) {
   const { rows, metrics: m } = res;
   const f = (x) => `${(x * 100).toFixed(0)}%`;
   const md = [
-    "| repo | expect | got | tools | inspect ms | tok | smoke | tok 8k | smoke 8k | issues |",
-    "|---|---|---|---|---|---|---|---|---|---|",
-    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
+    "| repo | expect | got | tools | inspect ms | tok | smoke | tok 8k | smoke 8k | real | issues |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | real ${r.default?.real ?? "-"} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
     "",
-    `verdict ${f(m.verdict)} (bar ${f(BAR.verdict)}) | sanity ${f(m.sanity)} (${f(BAR.sanity)}) | smoke default ${f(m.smokeDefault)} / 8k ${f(m.smoke8k)} (${f(BAR.smoke)}) | leaks ${m.leaks} (0) | median inspect ${m.medianInspectMs}ms (<${BAR.medianInspectMs}) | 8k fit ${f(m.budgetFit)} (100%) | median tokens default ${m.medianTokensDefault}, 8k ${m.medianTokens8k}`,
+    `verdict ${f(m.verdict)} (bar ${f(BAR.verdict)}) | sanity ${f(m.sanity)} (${f(BAR.sanity)}) | smoke default ${f(m.smokeDefault)} / 8k ${f(m.smoke8k)} (${f(BAR.smoke)}) | leaks ${m.leaks} (0) | real-command smoke ${f(m.realSmoke)} (${m.realSmokeOf}, reported only) | median inspect ${m.medianInspectMs}ms (<${BAR.medianInspectMs}) | 8k fit ${f(m.budgetFit)} (100%) | median tokens default ${m.medianTokensDefault}, 8k ${m.medianTokens8k}`,
     `PROMISING: ${m.promising ? "YES" : "NO"}`,
   ].join("\n");
   if (outBase) { mkdirSync(join(outBase, ".."), { recursive: true }); writeFileSync(`${outBase}.json`, JSON.stringify(res, null, 1)); writeFileSync(`${outBase}.md`, md + "\n"); }

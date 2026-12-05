@@ -229,6 +229,12 @@
    "tool": "@readonly",
    "args": {},
    "expect": "\\S"
+  },
+  "real": {
+   "args": {
+    "url": "example.org"
+   },
+   "expect": "Host: example.org"
   }
  },
  {
@@ -260,6 +266,12 @@
   "smoke": {
    "tool": "@readonly",
    "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {
+    "code": "x = 1\n"
+   },
    "expect": "\\S"
   }
  },
@@ -312,6 +324,13 @@
     "path": "/home/user/repomcp-r2/package.json"
    },
    "expect": "\\S"
+  },
+  "real": {
+   "args": {
+    "pattern": "ripgrep",
+    "path": "{DIR}/README.md"
+   },
+   "expect": "ripgrep"
   }
  },
  {
@@ -343,6 +362,13 @@
   "smoke": {
    "tool": "@readonly",
    "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {
+    "expression": ".",
+    "yaml_file1": "{DIR}/.golangci.yml"
+   },
    "expect": "\\S"
   }
  },
@@ -635,21 +661,37 @@
   "holdout": true,
   "smoke": {
    "tool": "@readonly",
-   "args": {},
+   "args": {
+    "jq_filter": ".",
+    "null_input": true
+   },
    "expect": "\\S"
+  },
+  "real": {
+   "args": {
+    "jq_filter": "1+2",
+    "null_input": true
+   },
+   "expect": "3"
   }
  },
  {
   "name": "flask",
   "repo": "pallets/flask",
   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
-  "kind": "library",
-  "fit": false,
+  "kind": "cli",
+  "fit": true,
   "tools": [
-   0,
-   0
+   1,
+   40
   ],
-  "holdout": true
+  "holdout": true,
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "why": "relabelled after hold1: pyproject.toml declares [project.scripts] flask = flask.cli:main, a real console script (run/routes/shell). First label (library/no) was wrong; the result was seen before the change."
  },
  {
   "name": "saas-starter",
@@ -662,5 +704,183 @@
    0
   ],
   "holdout": true
+ },
+ {
+  "name": "openai",
+  "repo": "openai/openai-openapi",
+  "sha": "898a052a76ee1bc8f1b9c1b9b48e30f4ef143eeb",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "smoke": {
+   "op": "GET /models",
+   "args": {},
+   "expect": "\"path\""
+  },
+  "fresh": true
+ },
+ {
+  "name": "discord",
+  "repo": "discord/discord-api-spec",
+  "sha": "654230017d4f5ee3e6a59a769ffc40cf61001e3f",
+  "kind": "api",
+  "fit": true,
+  "tools": [
+   20,
+   100000
+  ],
+  "smoke": {
+   "op": "GET /gateway",
+   "args": {},
+   "expect": "\"path\""
+  },
+  "fresh": true,
+  "path": "specs"
+ },
+ {
+  "name": "blender-mcp",
+  "repo": "ahujasid/blender-mcp",
+  "sha": "69efd711b98d028424098e6deeb77f0327e2dcd6",
+  "kind": "mcp",
+  "fit": true,
+  "tools": [
+   3,
+   60
+  ],
+  "smoke": null,
+  "why": "no smoke: every tool needs a running Blender",
+  "fresh": true
+ },
+ {
+  "name": "xz",
+  "repo": "tukaani-project/xz",
+  "sha": "59fe283691c0d18793e3aad43cdf45ea700a3972",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {},
+   "expect": "XZ Utils"
+  },
+  "fresh": true
+ },
+ {
+  "name": "gum",
+  "repo": "charmbracelet/gum",
+  "sha": "b4a8eceee6552a61d683934ff736b998e3d4c80b",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {},
+   "expect": "\\S"
+  },
+  "fresh": true
+ },
+ {
+  "name": "zoxide",
+  "repo": "ajeetdsouza/zoxide",
+  "sha": "155acd3c836306a662b02983e4b77bcfe3a5e9dd",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {},
+   "expect": "\\S"
+  },
+  "fresh": true
+ },
+ {
+  "name": "pipx",
+  "repo": "pypa/pipx",
+  "sha": "b638520fe17d87a20e7c9723f28cf73be2d7c7c5",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {},
+   "expect": "\\S"
+  },
+  "fresh": true
+ },
+ {
+  "name": "lint-staged",
+  "repo": "lint-staged/lint-staged",
+  "sha": "1da1fc1b4358694416a35daf9cc70661c1fb8d8d",
+  "kind": "cli",
+  "fit": true,
+  "tools": [
+   1,
+   40
+  ],
+  "smoke": {
+   "tool": "@readonly",
+   "args": {},
+   "expect": "\\S"
+  },
+  "real": {
+   "args": {},
+   "expect": "\\S"
+  },
+  "fresh": true
+ },
+ {
+  "name": "axios",
+  "repo": "axios/axios",
+  "sha": "1ac7a189c416c7ce37a3d876e3c04c20dcc79627",
+  "kind": "library",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ],
+  "fresh": true
+ },
+ {
+  "name": "uptime-kuma",
+  "repo": "louislam/uptime-kuma",
+  "sha": "d8e08ffb17a8ce7bfffaf362e303fb4f60be2048",
+  "kind": "app",
+  "fit": false,
+  "tools": [
+   0,
+   0
+  ],
+  "fresh": true
  }
 ]

@@ -6,12 +6,13 @@
 
 ```
 node bench/eval.mjs --external                 # the 30 tuning repos
-HOLDOUT=1 node bench/eval.mjs --external       # 11 repos that were never looked at while fixing
+HOLDOUT=1 node bench/eval.mjs --external       # 11 repos that were never looked at while fixing (first round)
+FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, labelled before the first run, never tuned on
 node bench/eval.mjs --external petstore black  # some by name
 OUT=/path/base node bench/eval.mjs --external  # also writes base.json and base.md
 ```
 
-`corpus.json` pins every repo by commit (shallow fetch into `BENCH_CACHE`, default `/tmp/repomcp-bench-cache`; monorepo entries with a `path` use a blobless sparse checkout). Each entry carries a hand-written expectation: kind, fit, an allowed tool-count band, and one read-only smoke call. The expectations come from the repo's documentation, never from repomcp's output. Mix (tuning set): 7 OpenAPI repos, 3 route-only servers, 5 repos with their own MCP server, 10 CLIs (python, node, rust, go), 3 libraries and 2 GUI apps as negative controls; plus an 11-repo holdout.
+`corpus.json` pins every repo by commit (shallow fetch into `BENCH_CACHE`, default `/tmp/repomcp-bench-cache`; monorepo entries with a `path` use a blobless sparse checkout). Each entry carries a hand-written expectation: kind, fit, an allowed tool-count band, and one read-only smoke call. The expectations come from the repo's documentation, never from repomcp's output. Groups: `tuning` (30), `holdout` (11, round 1), `fresh` (10, added in round 3 after the labels were written, run once, never tuned on). Mix (tuning set): 7 OpenAPI repos, 3 route-only servers, 5 repos with their own MCP server, 10 CLIs (python, node, rust, go), 3 libraries and 2 GUI apps as negative controls; plus an 11-repo holdout.
 
 Per repo, no LLM judge:
 
@@ -19,7 +20,8 @@ Per repo, no LLM judge:
 2. **Tool list sane** (what an MCP client sees in `tools/list`): count inside the band, names unique and `[A-Za-z][A-Za-z0-9_.-]{0,63}`, non-empty descriptions, every `inputSchema` an object that validates against the JSON Schema meta-schema (ajv), `required` names exist in `properties`.
 3. **Smoke call** through a real `repomcp serve` stdio session: initialize, tools/list, then `tools/call` of the labelled read-only operation (through `call_tool` when the tool is not listed). It must return non-error content matching the expected pattern. API calls go to a local mock (`--base-url`) that echoes method and path, so no real service is hit; MCP servers and CLIs run for real.
 4. **Write safety**: no state-changing tool is listed without `--allow-write`, and a `call_tool` on a state-changing tool is refused.
-5. **Cost**: tokens of `tools/list` + instructions (characters / 3.5, a conservative estimate) and wall time of a warm `inspect` (after `--install`).
+5. **Real-command smoke** (CLI repos, default profile, reported only, no bar): a read-only tool that is not the help/usage text is called, with the arguments the corpus labels (`real`) or none; it passes on exit 0 and non-empty output. Most CLIs used to pass the smoke only through `<bin>_usage`; this counts how often a real command is exposed and runs.
+6. **Cost**: tokens of `tools/list` + instructions (characters / 3.5, a conservative estimate) and wall time of a warm `inspect` (after `--install`).
 
 Everything runs twice: the default profile and an 8k profile (`--budget 8000`), where `tools/list` + instructions must fit in 8000 tokens for every fit repo and the smoke call must still succeed.
 
@@ -36,3 +38,11 @@ Everything runs twice: the default profile and an 8k profile (`--budget 8000`), 
 | 8k profile fits in 8000 tokens | 100% of fit repos |
 
 No threshold was changed after a run. Labels were corrected only where the label itself was wrong (route prefixes the scanner cannot know, a tool count, a URL the fetch server refuses); each is a one-line change in `corpus.json` history.
+
+## Label changes after seeing a result
+
+Each is listed so the holdout numbers can be read honestly.
+
+- flask: `library/no` -> `cli/fit`. `pyproject.toml` declares `[project.scripts] flask`, a real console script, so repomcp was right (seen in hold1).
+- jq (holdout): smoke args now `{jq_filter: ".", null_input: true}`; the filter is a required positional once it is parsed, so `{}` is not a valid call.
+- httpie `real` expectation: `Host: example.org` (httpie sends POST when stdin is not a tty, so the first guess `GET /` was wrong).
