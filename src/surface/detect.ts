@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { join, relative } from "node:path";
-import { cliSurface, findDeclaredClis, installCli, trustedBinary } from "./cli.js";
+import { cliSurface, findDeclaredClis, installCli, isToolDirBinary, trustedBinary } from "./cli.js";
 import { declaresMcp, mcpSurface } from "./mcp.js";
 import { loadSpecs, openApiSurface } from "./openapi.js";
 import { refineSurface } from "./essence.js";
@@ -103,7 +103,8 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       continue;
     }
     let bin = trustedBinary(cli.bin, root);
-    if (!bin && opts.install) {
+    // A same-named command that is not in a tool dir may be a different project's (a Python `yq` for a Go `yq`): --install builds the repo's own.
+    if (opts.install && (!bin || !isToolDirBinary(bin))) {
       hints.push(`--install ran the repo's own build code for ${cli.bin} (${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}). Only use it on repos you trust.`);
       const r = installCli(cli, root);
       if (!r.ok) hints.push(`Install of ${cli.bin} failed: ${r.output.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
@@ -111,7 +112,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     }
     const ownMcp = declaresMcp(cli.dir, cli.bin);
     if (!bin && ownMcp) hints.push(`${cli.bin} ships its own MCP server; with --install repomcp serves it as is.`);
-    const mcp = bin && ownMcp && opts.surface !== "cli" ? await mcpSurface(bin, cli.bin, where, opts, ownMcp) : undefined;
+    const mcp = bin && ownMcp && opts.surface !== "cli" ? await mcpSurface(bin, cli.bin, where, opts, ownMcp, cli.dir) : undefined;
     surfaces.push(mcp ?? (await cliSurface(cli, root)));
   }
 

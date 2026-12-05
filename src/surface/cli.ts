@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
 import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { childEnv, crawlCliBinary, installEnv, runBinaryAsync, stripAnsi } from "../adapters/cli-crawler.js";
@@ -7,7 +8,7 @@ import type { Surface } from "./types.js";
 export type DeclaredCli = {
   /** Command name users type. */
   bin: string;
-  ecosystem: "python" | "node" | "rust" | "go";
+  ecosystem: "python" | "node" | "rust" | "go" | "c";
   /** Package directory that declares it. */
   dir: string;
   manifest: string;
@@ -15,6 +16,8 @@ export type DeclaredCli = {
   install: string[];
   /** Run first, in the package dir: build the bin the manifest points at when the repo ships sources only. */
   prepare?: string[][];
+  /** What to tell the operator when the binary is missing and --install was not given. */
+  hint?: string;
 };
 
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", ".wrangler", "__pycache__", "tests", "test", "examples", "example", "fixtures", "fuzz", "testing", "testdata", "benches", "bench", "benchmarks", "docs", "scripts", "e2e"]);
@@ -31,7 +34,7 @@ function manifests(root: string, depth = 3): string[] {
     for (const e of entries) {
       if (SKIP.has(e) || e.startsWith(".")) continue;
       const abs = join(dir, e);
-      if (["pyproject.toml", "setup.cfg", "setup.py", "package.json", "Cargo.toml", "go.mod"].includes(e)) {
+      if (["pyproject.toml", "setup.cfg", "setup.py", "package.json", "Cargo.toml", "go.mod", "Makefile.am", "CMakeLists.txt", "meson.build"].includes(e)) {
         if (lstatSync(abs).isFile()) out.push(abs);
       }
       else if (d > 0) {
@@ -111,6 +114,59 @@ function isGoMain(dir: string): boolean {
   }
 }
 
+const nameList = (raw: string) => raw.replace(/\\\r?\n/g, " ").split(/\s+/).map((n) => n.replace(/\$\(EXEEXT\)$/, "")).filter((n) => n && !/[$@()]/.test(n));
+
+/** Programs a native build installs: automake `bin_PROGRAMS`, CMake `add_executable` that `install(TARGETS ...)` ships, meson `executable(..., install: true)`. */
+export function nativeBins(file: string, text: string): string[] {
+  const base = basename(file);
+  if (base === "Makefile.am") return [...text.matchAll(/^bin_PROGRAMS\s*\+?=((?:[^\n\\]|\\\r?\n)*)/gm)].flatMap((m) => nameList(m[1]));
+  if (base === "meson.build") return [...text.matchAll(/\bexecutable\(\s*['"]([\w.-]+)['"][^)]*\binstall\s*:\s*true/gs)].map((m) => m[1]);
+  const project = /\bproject\(\s*([\w.-]+)/i.exec(text)?.[1];
+  const sub = (n: string) => n.replace(/\$\{(?:CMAKE_)?PROJECT_NAME\}/g, project ?? "$");
+  const exes = [...text.matchAll(/\badd_executable\(\s*([^\s)]+)(?![^)]*\bIMPORTED\b)/gi)].map((m) => sub(m[1])).filter((n) => !/[$@]/.test(n));
+  const KEYWORD = /^(RUNTIME|LIBRARY|ARCHIVE|OBJECTS|FRAMEWORK|BUNDLE|PUBLIC_HEADER|PRIVATE_HEADER|RESOURCE|DESTINATION|EXPORT|COMPONENT|PERMISSIONS|CONFIGURATIONS|INCLUDES|OPTIONAL)$/;
+  const installed = new Set([...text.matchAll(/\binstall\(\s*TARGETS\s+([^)]*)\)/gi)].flatMap((m) => {
+    const toks = m[1].split(/\s+/).filter(Boolean);
+    const end = toks.findIndex((t) => KEYWORD.test(t));
+    return (end < 0 ? toks : toks.slice(0, end)).map(sub);
+  }));
+  return exes.filter((n) => installed.has(n));
+}
+
+/** The nearest directory at or above `from` (not above `root`) that holds one of `names`: where the native build is driven from. */
+function buildRoot(root: string, from: string, names: string[]): string | undefined {
+  let best: string | undefined;
+  for (let d = from; ; d = dirname(d)) {
+    if (names.some((n) => existsSync(join(d, n)))) best = d;
+    if (d === root || dirname(d) === d) break;
+  }
+  return best;
+}
+
+/** Vendored dependencies live in git submodules, which a shallow clone leaves empty. */
+const submodules = (dir: string): string[][] => (existsSync(join(dir, ".gitmodules")) ? [["git", "submodule", "update", "--init", "--depth", "1", "--recursive"]] : []);
+
+function nativeCli(root: string, file: string, bin: string): DeclaredCli | undefined {
+  const prefix = join(homedir(), ".local");
+  const jobs = String(Math.max(1, Math.min(8, Number(process.env.REPOMCP_BUILD_JOBS ?? 4))));
+  const base = basename(file);
+  const common = { bin, ecosystem: "c" as const, manifest: file };
+  if (base === "Makefile.am") {
+    const dir = buildRoot(root, dirname(file), ["configure.ac", "configure.in"]);
+    if (!dir) return undefined;
+    const prepare = [...submodules(dir), ...(existsSync(join(dir, "configure")) ? [] : [["autoreconf", "-fi"]]), ["./configure", `--prefix=${prefix}`], ["make", `-j${jobs}`]];
+    return { ...common, dir, install: ["make", "install"], prepare, hint: `build and install it first: autoreconf -fi && ./configure --prefix=${prefix} && make && make install (or use --install)` };
+  }
+  const dir = buildRoot(root, dirname(file), [base]);
+  if (!dir) return undefined;
+  if (base === "meson.build") {
+    const out = join(tmpdir(), `repomcp-build-${bin}`);
+    return { ...common, dir, install: ["meson", "install", "-C", out], prepare: [...submodules(dir), ["meson", "setup", out, `--prefix=${prefix}`, "--buildtype=release"], ["meson", "compile", "-C", out]], hint: `build and install it first: meson setup build --prefix=${prefix} && meson install -C build (or use --install)` };
+  }
+  const out = join(tmpdir(), `repomcp-build-${bin}`);
+  return { ...common, dir, install: ["cmake", "--install", out], prepare: [...submodules(dir), ["cmake", "-S", dir, "-B", out, "-DCMAKE_BUILD_TYPE=Release", `-DCMAKE_INSTALL_PREFIX=${prefix}`], ["cmake", "--build", out, `-j${jobs}`]], hint: `build and install it first: cmake -B build && cmake --build build && cmake --install build --prefix ${prefix} (or use --install)` };
+}
+
 export function findDeclaredClis(root: string): DeclaredCli[] {
   const out: DeclaredCli[] = [];
   for (const file of manifests(root)) {
@@ -123,7 +179,12 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       continue;
     }
     const name = basename(file);
-    if (name === "pyproject.toml" || name === "setup.cfg" || name === "setup.py") {
+    if (name === "Makefile.am" || name === "CMakeLists.txt" || name === "meson.build") {
+      for (const bin of nativeBins(file, text)) {
+        const c = nativeCli(root, file, bin);
+        if (c) out.push(c);
+      }
+    } else if (name === "pyproject.toml" || name === "setup.cfg" || name === "setup.py") {
       const bins = name === "pyproject.toml" ? [...tomlTableKeys(text, "project.scripts"), ...tomlTableKeys(text, "tool.poetry.scripts")] : consoleScripts(text, name === "setup.cfg");
       for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", asRelPath(rel)] });
     } else if (name === "package.json") {
@@ -168,14 +229,23 @@ function asRelPath(rel: string): string {
   return rel === "." ? "." : `./${rel}`;
 }
 
+function toolDirs(): string[] {
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
+  return [process.env.GOBIN, process.env.GOPATH && join(process.env.GOPATH, "bin"), home && join(home, "go", "bin"), process.env.CARGO_HOME && join(process.env.CARGO_HOME, "bin"), home && join(home, ".cargo", "bin"), home && join(home, ".local", "bin"), dirname(process.execPath)].filter((d): d is string => Boolean(d));
+}
+
+export function isToolDirBinary(abs: string): boolean {
+  return toolDirs().some((d) => abs.startsWith(d + sep));
+}
+
 /** Absolute path of `bin` on PATH, or undefined when it is missing or sits inside `root` (never run what the repo ships). */
 export function trustedBinary(bin: string, root: string): string | undefined {
   if (!SAFE_BIN.test(bin)) return undefined;
   const base = resolve(root);
-  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
   // Where go/cargo/uv put what they install; often missing from a non-login PATH.
-  const toolDirs = [process.env.GOBIN, process.env.GOPATH && join(process.env.GOPATH, "bin"), home && join(home, "go", "bin"), process.env.CARGO_HOME && join(process.env.CARGO_HOME, "bin"), home && join(home, ".cargo", "bin"), home && join(home, ".local", "bin")];
-  for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...toolDirs]) {
+  const dirs = toolDirs();
+  // Tool dirs first: what `--install` put there is the repo's own build, while a same-named command elsewhere on PATH may be another project.
+  for (const dir of [...dirs, ...(process.env.PATH ?? "").split(delimiter)]) {
     if (!dir || !isAbsolute(dir)) continue;
     const abs = join(dir, bin);
     try {
@@ -192,7 +262,7 @@ export function trustedBinary(bin: string, root: string): string | undefined {
 /** Install a declared CLI so it can be crawled. Only runs when the caller asks (--install). This executes the repo's own build code. */
 export function installCli(cli: DeclaredCli, root: string): { ok: boolean; output: string } {
   let output = "";
-  const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, root]];
+  const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, cli.ecosystem === "c" ? cli.dir : root]];
   for (const [[cmd, ...args], cwd] of steps) {
     const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: installEnv() });
     output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000);
@@ -225,12 +295,12 @@ export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surfac
       executable: false,
       tools: [],
       handlers: {},
-      notes: [`"${cli.bin}" is declared but not installed. Run with --install (this executes the repo's build code), or install it yourself: ${cli.install.join(" ")}`],
+      notes: [`"${cli.bin}" is declared but not installed. ${cli.hint ?? `Run with --install (this executes the repo's build code), or install it yourself: ${cli.install.join(" ")}`}`],
     };
   }
   const d = await crawlCliBinary(bin, { depth: 2, trusted: true, about: manifestAbout(cli.manifest) });
-  // When every command writes, the agent would see nothing. One read-only tool shows the usage text so it can tell the user what to allow.
-  if (d.tools.length && d.tools.every((t) => t.mutates)) {
+  // Commands that write are hidden without --allow-write. One read-only tool shows the usage text so the agent can still see what exists and tell the user what to allow.
+  if (d.tools.some((t) => t.mutates)) {
     const name = `${cli.bin.replace(/[^A-Za-z0-9]+/g, "_")}_usage`;
     d.tools.push({
       name,
