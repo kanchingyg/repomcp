@@ -700,7 +700,8 @@ function makeHandler(
     const argv = buildArgv(binary, path, parsed, withJson);
     const { stdout, stderr, code } = await runBinaryAsync(binary, argv, timeoutMs);
     const out = stripAnsi(stdout).trim();
-    const err = stripAnsi(stderr).trim();
+    // Node runtime warnings (proxy agent, deprecations) are about the host, not the command: do not spend an agent's tokens on them.
+    const err = stripAnsi(stderr).replace(/^\(node:\d+\) .*Warning.*\n?/gm, "").replace(/^\(Use `node --(?:trace-warnings|trace-deprecation).*\n?/gm, "").trim();
     return [out, err && `[stderr] ${err}`, code !== 0 && `[exit ${code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
   };
 }

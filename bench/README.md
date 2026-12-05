@@ -18,7 +18,7 @@ OUT=/path/base node bench/eval.mjs --external  # also writes base.json and base.
 
 Per repo, no LLM judge:
 
-1. **Verdict**: `fit` equals the label, and for a fit repo `kind` equals the label.
+1. **Verdict**: `fit` equals the label, and for a fit repo `kind` equals the label. `fit: "ambiguous"` (several surfaces score within a small margin, nothing is served) counts as correct only when the label is a fit repo and its surface is among the top 3 candidates (`kind` of the candidate, and the label's optional `surface` regex against the candidate's source/flags). The **ambiguous rate** is reported separately and must stay under 20% of repos; ambiguous repos leave the sanity and smoke denominators because nothing is served for them.
 2. **Tool list sane** (what an MCP client sees in `tools/list`): count inside the band, names unique and `[A-Za-z][A-Za-z0-9_.-]{0,63}`, non-empty descriptions, every `inputSchema` an object that validates against the JSON Schema meta-schema (ajv), `required` names exist in `properties`.
 3. **Smoke call** through a real `repomcp serve` stdio session: initialize, tools/list, then `tools/call` of the labelled read-only operation (through `call_tool` when the tool is not listed). It must return non-error content matching the expected pattern. API calls go to a local mock (`--base-url`) that echoes method and path, so no real service is hit; MCP servers and CLIs run for real.
 4. **Write safety**: no state-changing tool is listed without `--allow-write`, and a `call_tool` on a state-changing tool is refused.
@@ -32,6 +32,7 @@ Everything runs twice: the default profile and an 8k profile (`--budget 8000`), 
 | Measure | Bar |
 |---|---|
 | Verdict accuracy | >= 90% of repos |
+| Ambiguous answers | < 20% of repos |
 | Tool list sane | >= 90% of fit repos |
 | Smoke success (default) | >= 75% of fit repos that have a read-only call |
 | Smoke success (8k) | >= 75% |
