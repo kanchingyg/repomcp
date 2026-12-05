@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { addFlags, childEnv, flagPropertyName, globalFlags, parseHelpText, type CrawlNode, type ParsedCliFlag, type ParsedHelp } from "../adapters/cli-crawler.js";
 import { PY_HELPER } from "./static-py.js";
+import { promptCause } from "./handrolled.js";
 
 /**
  * Command-line options read from source text, never by running anything.
@@ -841,7 +842,7 @@ export function staticOptions(file: string, text: string): StaticCmd | undefined
 const SRC_SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "testdata", "fixtures", "examples", "example", "docs", "e2e", "bench", "benches", "benchmarks"]);
 const TEST_FILE = /(^test_|_test\.|\.test\.|\.spec\.|conftest)/;
 
-function sources(dir: string, exts: string[], depth: number, cap: number): { file: string; text: string }[] {
+export function sources(dir: string, exts: string[], depth: number, cap: number): { file: string; text: string }[] {
   const out: { file: string; text: string }[] = [];
   let bytes = 0;
   const walk = (d: string, level: number) => {
@@ -906,6 +907,17 @@ export function staticForCli(cli: CliSource): StaticCmd | undefined {
     return rustOptions(files.map((f) => f.text).join("\n"));
   }
   return undefined;
+}
+
+/** A declared command whose sources ask questions on the terminal and have no option parser: a menu, not a tool. Undefined when its options can be read. */
+export function interactiveCause(cli: CliSource): string | undefined {
+  const exts: Record<string, string[]> = { python: [".py"], node: [".js", ".mjs", ".cjs", ".ts"], go: [".go"], rust: [".rs"] };
+  const e = exts[cli.ecosystem];
+  if (!e || staticForCli(cli)) return undefined;
+  const files = sources(cli.ecosystem === "rust" && existsSync(join(cli.dir, "src")) ? join(cli.dir, "src") : cli.dir, e, 3, 80);
+  const lang = { python: "py", node: "js", go: "go", rust: "rs" }[cli.ecosystem];
+  // A parser library anywhere in the package means the options live there, not in a menu.
+  return promptCause(files.map((f) => f.text).join("\n"), lang);
 }
 
 // ---------- to crawler nodes ----------

@@ -589,8 +589,8 @@ export function buildArgv(
     }
   }
 
-  // "--" ends option parsing so a value like "-n" or "--output=x" stays a plain argument
-  if (positionalValues.length) argv.push("--", ...positionalValues);
+  // "--" ends option parsing so a value like "-n" or "--output=x" stays a plain argument. Only then: a program that reads its argv by hand would see the "--" as its first argument.
+  if (positionalValues.length) argv.push(...(positionalValues.some((v) => v.startsWith("-")) ? ["--"] : []), ...positionalValues);
   return [...lead, ...argv];
 }
 
@@ -648,6 +648,13 @@ export function runBinaryAsync(
     });
     child.on("close", finish);
   });
+}
+
+/** `[exit 1]`, or for a call that never ended: the cause a person-facing program gives (it waits for typing; stdin is closed). */
+export function exitNote(code: number | null, timeoutMs: number): string {
+  if (code === 0) return "";
+  if (code === null) return `[exit timeout after ${Math.round(timeoutMs / 1000)}s: stopped. stdin is closed, so a program waiting for typed input never gets it]`;
+  return `[exit ${code}]`;
 }
 
 const HELPER_SUB = /^(?:help|completions?|__complete\w*|man|mangen)$/i;
@@ -763,7 +770,7 @@ function makeHandler(
     const out = stripAnsi(stdout).trim();
     // Node runtime warnings (proxy agent, deprecations) are about the host, not the command: do not spend an agent's tokens on them.
     const err = stripAnsi(stderr).replace(/^\(node:\d+\) .*Warning.*\n?/gm, "").replace(/^\(Use `node --(?:trace-warnings|trace-deprecation).*\n?/gm, "").trim();
-    return [out, err && `[stderr] ${err}`, code !== 0 && `[exit ${code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
+    return [out, err && `[stderr] ${err}`, exitNote(code, timeoutMs)].filter(Boolean).join("\n") || "(no output)";
   };
 }
 

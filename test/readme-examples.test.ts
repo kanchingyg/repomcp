@@ -99,3 +99,75 @@ if __name__ == "__main__":
     expect(buildArgv("tool", ["list"], parsed, { all: true, profile: "dev", verbose: true })).toEqual(["--profile=dev", "-v", "list", "--all"]);
   });
 });
+
+describe("hand-rolled argv", () => {
+  it("positionals come from the script's own usage string", async () => {
+    const dir = repo({
+      "probe.py": `import sys\nif len(sys.argv) < 3:\n    print("Usage: %s <host> <port> [timeout]" % sys.argv[0]); sys.exit(1)\nprint("probing", sys.argv[1], sys.argv[2])\n`,
+      "README.md": "```\npython probe.py example.org 443\n```\n",
+    });
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(true);
+    const t = v.primary!.tools[0];
+    expect(Object.keys(t.inputSchema.properties ?? {})).toEqual(["host", "port", "timeout"]);
+    expect(t.inputSchema.required).toEqual(["host", "port"]);
+    expect(t.description).toContain("(example: probe.py example.org 443)");
+    expect(await v.primary!.handlers[t.name]({ host: "a", port: "1" })).toContain("probing a 1");
+  });
+
+  it("without a usage string the README example shows the shape and arguments are free", async () => {
+    const dir = repo({
+      "dl.py": "import sys\nfor f in sys.argv[1:]:\n    print('got', f)\n",
+      "README.md": "# dl\n```\npython dl.py a.txt b.txt\n```\n",
+    });
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(true);
+    const t = v.primary!.tools[0];
+    expect(Object.keys(t.inputSchema.properties ?? {})).toEqual(["args"]);
+    expect(t.description).toContain("(example: dl.py a.txt b.txt)");
+    expect((t.inputSchema as { examples?: unknown[] }).examples).toEqual([{ args: ["a.txt", "b.txt"] }]);
+    expect(await v.primary!.handlers[t.name]({ args: ["x", "y"] })).toContain("got y");
+  });
+
+  it("a hand-rolled script the README never shows is not guessed at", async () => {
+    const dir = repo({ "dl.py": "import sys\nfor f in sys.argv[1:]:\n    print('got', f)\n", "README.md": "# dl\nDownloads things.\n" });
+    expect((await detectRepo(dir)).fit).toBe(false);
+  });
+});
+
+describe("interactive programs are not served", () => {
+  it("a script that loops on input() is not a fit and says why", async () => {
+    const dir = repo({ "menu.py": 'while True:\n    c = input("choice> ")\n    if c == "q":\n        break\n    print("you chose", c)\n', "README.md": "```\npython menu.py\n```\n" });
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(false);
+    expect(v.kind).toBe("cli");
+    expect(v.reason).toMatch(/^Interactive: menu\.py: it reads answers from the terminal/);
+    expect(v.primary).toBeUndefined();
+  });
+
+  it("a declared command whose sources only ask questions is not installed or run", async () => {
+    const dir = repo({
+      "pyproject.toml": '[project]\nname = "mitool"\nversion = "1"\n[project.scripts]\nmitool = "mitool.cli:main"\n',
+      "mitool/__init__.py": "",
+      "mitool/cli.py": 'import sys\nfrom rich.console import Console\nconsole = Console()\ndef main():\n    choice = sys.argv[1] if len(sys.argv) > 1 else console.input("Choice > ")\n    print(choice)\n',
+      "README.md": "```\nmitool\n```\n",
+    });
+    const v = await detectRepo(dir, { install: true });
+    expect(v.fit).toBe(false);
+    expect(v.reason).toMatch(/^Interactive: mitool/);
+  });
+
+  it("a script with an option parser that also confirms with input() is still served", async () => {
+    const dir = repo({ "wipe.py": 'import argparse\np = argparse.ArgumentParser(description="Show things")\np.add_argument("--all", action="store_true")\nif __name__ == "__main__":\n    p.parse_args()\n    if input("sure? ") == "y":\n        print("ok")\n' });
+    expect((await detectRepo(dir)).fit).toBe(true);
+  });
+
+  it("stdin is closed at call time: a prompt gets EOF at once instead of hanging", async () => {
+    const { runBinaryAsync } = await import("../src/adapters/cli-crawler.js");
+    const t = Date.now();
+    const r = await runBinaryAsync("python3", ["-c", "input('x')"], 10_000);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("EOFError");
+    expect(Date.now() - t).toBeLessThan(5000);
+  });
+});

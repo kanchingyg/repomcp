@@ -3,9 +3,9 @@ import { dirname, join, relative } from "node:path";
 import { cliSurface, findDeclaredClis, installCause, installCli, HELPER_DIRS, isToolDirBinary, manifestAbout, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
 import { declaresMcp, mcpSurface, type McpLaunch, type McpMode } from "./mcp.js";
 import { MCP_NAME, claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
-import { findScripts, findTasks, scriptCli, scriptCollectionSurface, scriptShim, staticScriptSurface, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
-import { staticForCli, toNodes } from "./static-opts.js";
-import { commandNames, examplesFor } from "./examples.js";
+import { bareScriptSurface, findScripts, findTasks, scriptCli, scriptCollectionSurface, scriptShim, staticScriptSurface, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
+import { interactiveCause, staticForCli, toNodes } from "./static-opts.js";
+import { commandNames, examplesFor, freeExamples } from "./examples.js";
 import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
@@ -170,7 +170,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   }
 
   // The smallest repos: a lone script that parses arguments, a Makefile/justfile/package.json scripts used as a tool box.
-  const { found: scripts, unsafe: unsafeScripts, bare: bareScripts } = findScripts(root);
+  const { found: scripts, unsafe: unsafeScripts, bare: bareScripts, interactive: interactiveScripts } = findScripts(root);
   const readmeAll = readmeText(root);
   const mentions = (w: string) => w.length > 2 && readmeAll.includes(w);
   const addSmall = () => {
@@ -179,11 +179,18 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     // Several scripts and no package manifest: a script collection, each script its own tool. Otherwise each script is a weak candidate on its own.
     const specMembers = scripts.filter((sc) => sc.spec || opts.install);
     // Runnable scripts with no option parser join a collection that already has scripts with options.
-    const members = specMembers.length >= 1 && !declared.length ? [...specMembers, ...bareScripts] : specMembers;
+    const members = specMembers.length >= 1 && !declared.length ? [...specMembers, ...bareScripts.filter((b) => b.meant)] : specMembers;
     const manifest = ["package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "go.mod", "CMakeLists.txt"].some((m) => existsSync(join(root, m)));
     if (members.length >= 2 && !manifest && !declared.length) {
       entries.push({ cand: scoreScriptCollection({ count: members.length, mentioned: members.some((sc) => mentions(sc.rel) || mentions(sc.bin)), dirs: new Set(members.map((m) => dirname(m.rel))).size }, f), scripts: members });
     } else for (const sc of scripts) entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: sc.signals, mentioned: mentions(sc.rel) || mentions(sc.bin), scripts: scripts.length }, f), script: sc });
+    // A lone script that reads its argv by hand and has no usage string to read: served with free arguments when the README shows how to call it.
+    if (!declared.length && !scripts.length) {
+      for (const sc of bareScripts) {
+        if (!sc.handRolled || !freeExamples(root, commandNames(sc.rel, sc.bin)).length) continue;
+        entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: [...sc.signals, "reads its arguments by hand; the README shows how to call it"], mentioned: true, scripts: bareScripts.length }, f), script: sc });
+      }
+    }
     for (const tf of findTasks(root, declared.length > 0)) entries.push({ cand: scoreTasks({ runner: tf.runner, rel: tf.rel, count: tf.tasks.length, mentioned: tf.tasks.some((t) => mentions(`${tf.runner === "npm" ? "npm run" : tf.runner} ${t.name}`)) }, f), tasks: tf });
   };
   addSmall();
@@ -295,12 +302,20 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     kind = kindOfCandidate(ambiguous[0].kind);
     fit = false;
     reason = `Ambiguous: ${ambiguous.length} surfaces fit about equally (${ambiguous.map((c) => `${c.kind} ${c.source} ${c.score}`).join(", ")}). Pick one.`;
+  } else if (surfaces[0]?.interactive) {
+    kind = "cli";
+    fit = false;
+    reason = `Interactive: ${surfaces[0].label}: ${surfaces[0].interactive}. A tool call has no terminal and stdin is closed, so it would wait for input that never comes; give it options (argparse, click, flags) first.`;
   } else if (surfaces[0]) {
     // The surface was chosen but serves nothing: say why, never claim a fit with 0 tools.
     kind = chosen?.cand.kind === "mcp" || surfaces[0].kind === "mcp" ? "mcp" : surfaces[0].kind === "cli" ? "cli" : "api";
     fit = false;
     reason = `${surfaces[0].label} was found but serves nothing yet: ${hints.find((h) => h.startsWith("Install of")) ?? surfaces[0].notes[0] ?? "see the hints"}`;
     hints.push(...surfaces[0].notes);
+  } else if (interactiveScripts.length && !isApp) {
+    kind = "cli";
+    fit = false;
+    reason = `Interactive: ${interactiveScripts[0].rel}: ${interactiveScripts[0].interactive}. A tool call has no terminal and stdin is closed, so it would wait for input that never comes; give it options (argparse, click, flags) first.`;
   } else if (isApp) {
     kind = "app";
     fit = false;
@@ -322,7 +337,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   if (kind === "api" && primary?.kind === "routes") hints.push("Add an OpenAPI spec (openapi.json/yaml) to get exact parameters.");
   if (ambiguous) for (const c of ambiguous) hints.push(`${c.kind} ${c.source} (score ${c.score}${c.signals.length ? `: ${c.signals.slice(0, 2).join("; ")}` : ""}): add ${c.choose}`);
 
-  if (unsafeHint && !fit && kind !== "already-mcp") hints.push(unsafeHint);
+  if (unsafeHint && !fit && kind !== "already-mcp" && !reason.startsWith("Interactive")) hints.push(unsafeHint);
   const cut = budgetHint();
   if (cut) hints.push(cut);
   if (!fit && !ambiguous) hints.unshift(`Not served: ${reason}`);
@@ -360,6 +375,7 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
     const sc = e.script;
     // Options read from the source: nothing runs, so no --install is needed to list the tools.
     if (sc.spec) return { surface: staticScriptSurface(sc), ranBin: false };
+    if (sc.bare) return { surface: bareScriptSurface(sc), ranBin: false };
     const cli = scriptCli(sc, root);
     // Without readable options the only way to learn them is to run the script with --help, which runs the repo's own code: it waits for --install.
     if (!opts.install) {
@@ -372,6 +388,9 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
   if (!e.cli) return packageSurface(e.pkg!, root, opts, hints);
   const cli = e.cli;
   const where = relative(root, cli.manifest);
+  // A menu or prompts that need a person: never installed, never run, nothing served.
+  const asks = interactiveCause(cli);
+  if (asks) return { surface: { kind: "cli", source: where, label: `${cli.bin} (${cli.ecosystem} CLI)`, confidence: "low", executable: false, tools: [], handlers: {}, notes: [`${cli.bin} is interactive: ${asks}. A tool call has no terminal, so it would wait for input that never comes. Not served.`], interactive: asks }, ranBin: false };
   let bin = trustedBinary(cli.bin, root);
   let installFailed = false;
   const install = () => {

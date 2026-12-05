@@ -18,6 +18,8 @@ export type Surface = {
   tools: RepomcpTool[];
   handlers: Record<string, ToolHandler>;
   notes: string[];
+  /** Set when nothing is served because the program needs a person typing answers: the cause. */
+  interactive?: string;
 };
 
 /** What a repo is, from an MCP point of view. */

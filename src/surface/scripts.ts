@@ -2,12 +2,13 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { homedir } from "node:os";
 import { basename, extname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
-import { runBinaryAsync } from "../adapters/cli-crawler.js";
+import { exitNote, runBinaryAsync } from "../adapters/cli-crawler.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import type { DeclaredCli } from "./cli.js";
 import { SAFE_BIN, cliSurface, readmeText } from "./cli.js";
 import { staticOptions, toNodes, type StaticCmd } from "./static-opts.js";
+import { handRolledSpec, langOf, promptCause, readsArgv, usageLine } from "./handrolled.js";
 import { addNote, commandNames, examplesFor, exampleSuffix, freeExamples, taskExamples } from "./examples.js";
 import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
@@ -19,7 +20,7 @@ import type { Surface } from "./types.js";
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "examples", "example", "fixtures", "docs", "e2e", "testdata", "migrations"]);
 const NOT_ENTRY = /^(setup|conftest|__init__|__main__|manage|noxfile|fabfile|tasks|webpack\.config|vite\.config|rollup\.config|jest\.config|eslint\.config|babel\.config|gulpfile|gruntfile)\.|^test_|_test\.|\.test\.|\.spec\.|\.config\./i;
 
-export type ScriptFile = { root: string; file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** A script meant to be run (shebang or executable) that has no option parser: one tool with free arguments, only inside a script collection. */ bare?: boolean; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
+export type ScriptFile = { root: string; file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** A script meant to be run (shebang or executable) that has no option parser: one tool with free arguments, only inside a script collection. */ bare?: boolean; /** The script reads sys.argv / process.argv / $1 itself. */ handRolled?: boolean; /** It has a shebang or is executable: meant to be run, not just a module. */ meant?: boolean; /** Its own usage string, program name removed. */ usage?: string; /** Why it cannot be driven: it waits for a person to type. */ interactive?: string; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
 
 const read = (f: string, max = 200_000) => {
   try {
@@ -33,9 +34,10 @@ const read = (f: string, max = 200_000) => {
  * Runnable scripts with command-line options. Options are read from the source (static-opts.ts), so describing a script never runs it.
  * A script whose options cannot be read statically is served only after --install, and only when it answers --help safely.
  */
-export function findScripts(root: string): { found: ScriptFile[]; unsafe: string[]; bare: ScriptFile[] } {
+export function findScripts(root: string): { found: ScriptFile[]; unsafe: string[]; bare: ScriptFile[]; interactive: ScriptFile[] } {
   const found: ScriptFile[] = [];
   const bare: ScriptFile[] = [];
+  const interactive: ScriptFile[] = [];
   const unsafe: string[] = [];
   const walk = (dir: string, depth: number) => {
     let entries: string[];
@@ -82,16 +84,28 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
       }
       if (!interpreter) continue;
       // It must be something to run, not a module.
-      if (!(shebang || /__name__\s*==\s*["']__main__["']|process\.argv|\$\{?1\b|"\$@"|^(?:\w+\s*=\s*)?[\w.]+\.parse(?:_known)?_args\(|^\w+\.parse\(|^\w+\(\)\s*$|^(?:typer|fire)\.\w+\(/m.test(text))) continue;
+      if (!(shebang || /__name__\s*==\s*["']__main__["']|process\.argv|\bsys\.argv\b|^\s*(?:\w+\s*=\s*)?(?:raw_)?input\s*\(|\$\{?1\b|"\$@"|^(?:\w+\s*=\s*)?[\w.]+\.parse(?:_known)?_args\(|^\w+\.parse\(|^\w+\(\)\s*$|^(?:typer|fire)\.\w+\(/m.test(text))) continue;
       const rel = relative(root, abs);
       const stem = basename(e, ext).replace(/[^A-Za-z0-9._-]+/g, "_");
       if (!SAFE_BIN.test(stem)) continue;
-      const spec = staticOptions(abs, text);
+      let spec = staticOptions(abs, text);
       const meant = Boolean(shebang) || (st.mode & 0o111) !== 0;
+      const lang = langOf(ext, text);
+      // Arguments read by hand: the script's own usage string shows their shape.
+      if (!spec && !safe) {
+        spec = handRolledSpec(text, [e, stem]);
+        if (spec) signals.push("positionals read from its own usage string");
+      }
       if (spec) signals.unshift(`options read from its source (${spec.flags.length} options${spec.subs.length ? `, ${spec.subs.length} commands` : ""})`);
       else if (!safe) {
         unsafe.push(rel);
-        if (meant) bare.push({ root, file: abs, rel, interpreter, bin: stem, signals: ["a runnable script without an option parser"], stem, bare: true });
+        const why = promptCause(text, lang);
+        if (why) {
+          interactive.push({ root, file: abs, rel, interpreter, bin: stem, signals: [], stem, interactive: why });
+          continue;
+        }
+        const argv = readsArgv(text, lang);
+        if (meant || argv) bare.push({ root, file: abs, rel, interpreter, bin: stem, signals: ["a runnable script without an option parser"], stem, bare: true, meant, handRolled: argv, usage: usageLine(text, [e, stem])?.line });
         continue;
       }
       found.push({ root, file: abs, rel, interpreter, bin: stem, signals, stem, spec });
@@ -105,7 +119,7 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
     if (seen.has(f.bin)) f.bin = `${basename(join(f.file, ".."))}_${f.stem}`.replace(/[^A-Za-z0-9._-]+/g, "_");
     seen.add(f.bin);
   }
-  return { found, unsafe, bare: bare.slice(0, 20) };
+  return { found, unsafe, bare: bare.slice(0, 20), interactive };
 }
 
 /** An executable stand-in outside the repo that starts the script with its interpreter, so it can be crawled like any command. */
@@ -122,7 +136,7 @@ export function scriptShim(s: ScriptFile): string {
 /** Tools of a script read from its source: nothing runs now, the interpreter starts only when a tool is called. */
 export function staticScriptSurface(sc: ScriptFile, label = `${sc.bin} (${sc.interpreter} script)`): Surface {
   const spec = sc.spec!;
-  const nodes = toNodes({ ...spec, summary: spec.summary ?? sc.stem.replace(/[_-]+/g, " ") });
+  const nodes = toNodes({ ...spec, summary: spec.summary ?? firstLine(read(sc.file)) ?? sc.stem.replace(/[_-]+/g, " ") });
   const names = commandNames(sc.rel, sc.bin);
   const d = discoveryFromNodes(sc.bin, () => scriptShim(sc), nodes, { examples: (path, parsed) => examplesFor(sc.root, names, path, parsed) });
   return {
@@ -155,7 +169,7 @@ export function bareScriptSurface(sc: ScriptFile): Surface {
   const ex = freeExamples(sc.root, commandNames(sc.rel, sc.bin));
   const tool: RepomcpTool = {
     name,
-    description: `${`${desc} (arguments are passed as they are; its options could not be read)`.slice(0, 300)}${exampleSuffix(ex)}`,
+    description: `${`${desc} (arguments are passed as they are; its options could not be read${sc.usage ? `; its usage: ${sc.usage}` : ""})`.slice(0, 300)}${exampleSuffix(ex)}`,
     inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: "command-line arguments for the script" } }, ...(ex.length ? { examples: ex.map((e) => e.args) } : {}) },
     mutates,
     annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true },
@@ -164,7 +178,7 @@ export function bareScriptSurface(sc: ScriptFile): Surface {
     const args = Array.isArray(a.args) ? a.args.map(String) : [];
     if (args.some((x) => x.includes("\0"))) throw new Error("bad argument");
     const r = await runBinaryAsync(scriptShim(sc), args, 120_000);
-    return [r.stdout.trim(), r.stderr.trim() && `[stderr] ${r.stderr.trim()}`, r.code !== 0 && `[exit ${r.code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
+    return [r.stdout.trim(), r.stderr.trim() && `[stderr] ${r.stderr.trim()}`, exitNote(r.code, 120_000)].filter(Boolean).join("\n") || "(no output)";
   };
   return { kind: "cli", source: sc.rel, label: `${sc.bin} (${sc.interpreter} script)`, confidence: "low", executable: true, tools: [tool], handlers: { [name]: handler }, notes: [] };
 }
@@ -284,7 +298,7 @@ export function tasksSurface(tf: TaskFile, root: string): Surface {
       if (args.some((x) => x.includes("\0"))) throw new Error("bad argument");
       const [cmd, argv] = RUN[tf.runner](t.name, args);
       const r = await runBinaryAsync(cmd, argv, 120_000, root);
-      return [r.stdout.trim(), r.stderr.trim() && `[stderr] ${r.stderr.trim()}`, r.code !== 0 && `[exit ${r.code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
+      return [r.stdout.trim(), r.stderr.trim() && `[stderr] ${r.stderr.trim()}`, exitNote(r.code, 120_000)].filter(Boolean).join("\n") || "(no output)";
     };
   }
   return {
