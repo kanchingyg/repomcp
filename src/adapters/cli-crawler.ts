@@ -195,7 +195,7 @@ function toolNameFor(binary: string, path: string[]): string {
   return `cli_${base}_${path.map(sanitizeToolPart).join("_")}`;
 }
 
-function flagPropertyName(long?: string, short?: string, positionalLabel?: string): string {
+export function flagPropertyName(long?: string, short?: string, positionalLabel?: string): string {
   if (positionalLabel) {
     const inner = positionalLabel.replace(/^[[\]<]+|[\]>]+$/g, "");
     const cleaned = sanitizeToolPart(inner);
@@ -646,7 +646,7 @@ export function runBinaryAsync(
 
 const HELPER_SUB = /^(?:help|completions?|__complete\w*|man|mangen)$/i;
 
-type CrawlNode = {
+export type CrawlNode = {
   path: string[];
   help: string;
   parsed: ParsedHelp;
@@ -707,7 +707,7 @@ export function jsonPreference(parsed: ParsedHelp): { name: string; value: strin
 }
 
 function makeHandler(
-  binary: string,
+  binary: string | (() => string),
   path: string[],
   parsed: ParsedHelp,
   timeoutMs: number,
@@ -715,8 +715,9 @@ function makeHandler(
   const json = jsonPreference(parsed);
   return async (args: Record<string, unknown>) => {
     const withJson = json && args[json.name] === undefined ? { ...args, [json.name]: json.value } : args;
-    const argv = buildArgv(binary, path, parsed, withJson);
-    const { stdout, stderr, code } = await runBinaryAsync(binary, argv, timeoutMs);
+    const exe = typeof binary === "string" ? binary : binary();
+    const argv = buildArgv(exe, path, parsed, withJson);
+    const { stdout, stderr, code } = await runBinaryAsync(exe, argv, timeoutMs);
     const out = stripAnsi(stdout).trim();
     // Node runtime warnings (proxy agent, deprecations) are about the host, not the command: do not spend an agent's tokens on them.
     const err = stripAnsi(stderr).replace(/^\(node:\d+\) .*Warning.*\n?/gm, "").replace(/^\(Use `node --(?:trace-warnings|trace-deprecation).*\n?/gm, "").trim();
@@ -756,7 +757,21 @@ export async function crawlCliBinary(
   if (nodes.length === 0) {
     return { tools: [], handlers: {} };
   }
+  return discoveryFromNodes(resolvedBinary, resolvedBinary, nodes, { about: opts?.about, timeoutMs });
+}
 
+/**
+ * Tools from already-read commands. `name` is what the tools are named after; `exe` is the program a call runs
+ * (a path, or a function that finds it when the call happens, so nothing has to be installed to list the tools).
+ */
+export function discoveryFromNodes(
+  name: string,
+  exe: string | (() => string),
+  nodes: CrawlNode[],
+  opts?: { about?: string; timeoutMs?: number },
+): AdapterDiscovery {
+  const resolvedBinary = name;
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const tools: RepomcpTool[] = [];
   const handlers: Record<string, ToolHandler> = {};
 
@@ -786,7 +801,7 @@ export async function crawlCliBinary(
     if (Object.keys(force).length) tool.description += ` (read-only: always runs with --${Object.keys(force)[0].replace(/_/g, "-")})`;
     if (tools.some((t) => t.name === tool.name)) continue;
     tools.push(tool);
-    const run = makeHandler(resolvedBinary, node.path, runParsed, timeoutMs);
+    const run = makeHandler(exe, node.path, runParsed, timeoutMs);
     handlers[tool.name] = Object.keys(force).length ? (args) => run({ ...args, ...force }) : run;
   }
 
@@ -805,7 +820,7 @@ export async function crawlCliBinary(
       });
       const argv = [rootFlag.long ? `--${rootFlag.long}` : `-${rootFlag.short}`];
       handlers[name] = async () => {
-        const r = await runBinaryAsync(resolvedBinary, argv, timeoutMs);
+        const r = await runBinaryAsync(typeof exe === "string" ? exe : exe(), argv, timeoutMs);
         return stripAnsi(`${r.stdout}${r.stderr}`).trim() || "(no output)";
       };
     }
