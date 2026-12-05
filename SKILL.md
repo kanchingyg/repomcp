@@ -11,6 +11,7 @@ Turns a repo's machine interface (OpenAPI spec, CLI, HTTP routes) into tools. Ta
 
 1. `npx -y @kanchingyg/repomcp inspect <target>`
    Exit 0 = servable. Exit 2 = not a fit (GUI app, library, empty); read the "would fit" line and stop, do not force it.
+   `fit: ambiguous` (also exit 2) = several surfaces fit about equally; `inspect` prints a `choose:` line per candidate with the exact flags (`--spec <file>`, `--path <dir>`, `--surface ...`). Pick the one that matches the user's goal and rerun with those flags; ask the user if unsure.
 2. `npx -y @kanchingyg/repomcp tools <target>` lists `r|w name(args)  summary`. `describe <target> <tool>` shows arguments.
 3. Try a read tool without installing anything: `npx -y @kanchingyg/repomcp call <target> <tool> '{"arg":"v"}'`.
 4. To keep the tools for the session: `npx -y @kanchingyg/repomcp add <target> --for claude` and run the printed command, or `--write` to merge into the project's MCP config. Restart the agent to load it.

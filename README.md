@@ -146,6 +146,7 @@ With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code"
 
 - Routes found by scanning code have no schemas; prefer a spec.
 - GUI apps and plain libraries are "not a fit". Libraries are not served yet.
+- Verdicts are precision-first. Each surface found (spec, declared CLI, a repo's own MCP server, scanned routes) is scored from evidence: where the spec lives (test/example/fixture dirs never lead), whether the command is named like the project, what the README says the project is (CLI, API, framework, tutorial, app), GUI signals. The top one is served only when it is strong and clearly ahead; otherwise `inspect` answers `fit: ambiguous` with the ranked candidates and the flags that pick each (`--spec`, `--path`, `--surface`). A declared CLI that is not built, or whose build failed, is reported as not a fit with the cause in the hints, never as a fit with 0 tools.
 - Remote targets are cached in the OS temp dir; no OAuth flows; a spec URL must be public https.
 
 MIT.
