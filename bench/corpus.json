@@ -1607,14 +1607,14 @@
     "name": "web3astral",
     "repo": "d79315/Web3Astral",
     "sha": "a1148ea411e7b8954fb708fd4a90ca333c829293",
-    "kind": "library",
-    "fit": false,
+    "kind": "cli",
+    "fit": true,
     "tools": [
-      0,
-      0
+      1,
+      10
     ],
     "niche": true,
-    "label": "README is placeholder text, repo is a Solidity/hardhat project"
+    "label": "CORRECTED 2026-12-05 after the first niche run, on the owner's note (was library/no, 'README is placeholder text, repo is a Solidity/hardhat project'). The README names nothing runnable, but package.json is a task runner (compile, test:coverage, deploy:local/sepolia/mainnet, node), which repomcp serves by design, so it is a fit. All tasks write, so there is no read-only smoke call."
   },
   {
     "name": "mpo",

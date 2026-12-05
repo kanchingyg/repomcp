@@ -310,6 +310,30 @@ done
     expect(c!.flags.find((f) => f.name === "dry_run")!.takesValue).toBe(false);
   });
 
+  it("reads positionals from header comments, a USAGE message and a $# check; and hand-tested options", () => {
+    const c = shellOptions(`#!/bin/bash
+#$1 : Folder containing .git directory to scan
+#$2 : Folder to put files to
+if [ $# -ne 2 ]; then
+  echo -e "\\e[33m[*] USAGE: extractor.sh GIT-DIR DEST-DIR\\e[0m";
+  exit 1;
+fi
+`, "extractor.sh");
+    expect(pos(c)).toEqual(["git_dir", "dest_dir"]);
+    expect(c!.positionals[0].description).toMatch(/Folder containing/);
+    const d = shellOptions(`#!/bin/bash
+#$1 : URL to download
+function get_git_dir() {
+  local FLAG="--git-dir="
+  for arg in "$@"; do [[ $arg == $FLAG* ]] && echo x; done
+}
+function nr() { for arg in $@; do if [[ $arg == "--no-redirects" ]]; then return 0; fi; done; }
+`, "dump.sh");
+    expect(names(d)).toEqual(["git_dir", "no_redirects"]);
+    expect(d!.flags.find((f) => f.name === "git_dir")!.takesValue).toBe(true);
+    expect(pos(d)).toEqual(["arg1?"]);
+  });
+
   it("finds nothing in a script that reads no arguments", () => {
     expect(shellOptions("#!/bin/bash\nrm -rf ./out\necho done\n", "run.sh")).toBeUndefined();
   });

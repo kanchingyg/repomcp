@@ -694,7 +694,11 @@ function shellUsageText(text: string, scriptName: string): string {
     heredocs(body);
     for (const e of body.matchAll(/^\s*(?:echo(?:\s+-e)?|printf)\s+(?:'([^'\n]*)'|"((?:[^"\\\n]|\\.)*)")/gm)) parts.push((e[1] ?? e[2]).replace(/\\n/g, "\n").replace(/\\t/g, "  ").replace(/\\(["$`\\])/g, "$1"));
   }
-  if (!parts.length) heredocs(text);
+  if (!parts.length) {
+    heredocs(text);
+    // A banner printed at start is not usage.
+    for (let i = parts.length - 1; i >= 0; i--) if (!/\busage\s*:|^\s*-{1,2}[A-Za-z]/im.test(parts[i])) parts.splice(i, 1);
+  }
   const header: string[] = [];
   for (const l of text.split(/\r?\n/).slice(0, 60)) {
     if (/^#!/.test(l)) continue;
@@ -710,6 +714,30 @@ function shellUsageText(text: string, scriptName: string): string {
 function shortDescription(usage: string, letter: string): string | undefined {
   const m = new RegExp(`^\\s*-${letter}\\b(?:[ ,]+(?:<[^>]+>|\\[[^\\]]+\\]|[A-Z][A-Z0-9_]*))?\\s{1,}(.*\\S)\\s*$`, "m").exec(usage);
   return m?.[1];
+}
+
+/** Positional arguments a script documents without a usage block: `#$1 : URL to fetch` header lines, a `USAGE: name A B` message, a `$# -ne 2` check. */
+function shellPositionals(text: string, scriptName: string): ParsedCliFlag[] {
+  const out: ParsedCliFlag[] = [];
+  const docs = new Map<number, string>();
+  for (const l of text.split(/\r?\n/).slice(0, 40)) {
+    const m = /^\s*#+\s*\$\{?([1-9])\}?\s*(?:[:=-]|is\b)\s*(.+)$/.exec(l);
+    if (m) docs.set(Number(m[1]), m[2].trim());
+  }
+  const esc = scriptName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const usage = new RegExp(`\\busage\\b\\s*:?\\s*(?:\\\\e\\[[0-9;]*m)?\\s*(?:\\S*/)?${esc}\\s+([^\\n"']*)`, "i").exec(text)?.[1];
+  const named: { label: string; optional: boolean }[] = [];
+  if (usage) {
+    const cleaned = usage.replace(/\\e\[[0-9;]*m/g, " ").replace(/\[-[^\]]*\]/g, " ").replace(/(?:^|\s)--?[\w-]+(?:[ =](?:<[^>]+>|[A-Z][A-Z0-9_]*))?/g, " ");
+    for (const m of cleaned.matchAll(/<([\w.-]+?)(?:\.\.\.)?>|\[([\w.-]+?)(?:\.\.\.)?\]|(?:^|\s)([A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*)(?=\s|$)/g)) named.push({ label: m[1] ?? m[2] ?? m[3], optional: m[2] !== undefined });
+  }
+  const count = Number(/\[\s*\$#\s*-(?:ne|lt|eq)\s*([1-9])\s*\]/.exec(text)?.[1] ?? 0);
+  const n = Math.max(named.length, docs.size ? Math.max(...docs.keys()) : 0, count);
+  for (let i = 1; i <= Math.min(n, 6); i++) {
+    const label = named[i - 1]?.label ?? `arg${i}`;
+    out.push(mkPositional(label, named[i - 1]?.optional ?? i > count, docs.get(i)));
+  }
+  return out;
 }
 
 export function shellOptions(text: string, scriptName: string): StaticCmd | undefined {
@@ -766,7 +794,17 @@ export function shellOptions(text: string, scriptName: string): StaticCmd | unde
       }
     }
   }
+  // Options a script tests for by hand: `FLAG="--git-dir="`, `[[ $arg == --no-redirects ]]`, in a loop over "$@".
+  if (/\bfor\s+\w+\s+in\s+(?:"?\$\{?[@*]\}?"?|\$\{?\w*(?:ARGS|args)\w*\}?)|\bwhile\b[^\n]*\$#|"\$@"/.test(text)) {
+    const lits = [...text.matchAll(/\b[A-Za-z_]\w*=["'](--[A-Za-z][\w-]*)(=?)["']/g), ...text.matchAll(/\[\[?\s*"?\$\{?\w+\}?"?\s*==?\s*"?(--[A-Za-z][\w-]*)(=?)\*?"?\s*\]/g)];
+    for (const l of lits) {
+      const long = l[1].slice(2);
+      if (long === "help" || flags.some((f) => f.long === long)) continue;
+      flags.push(mkFlag({ long, takesValue: l[2] === "=" }));
+    }
+  }
   const root: StaticCmd = { summary: parsed?.summary, flags: dropHelp(flags), positionals: parsed?.positionals ?? [], subs };
+  if (!root.positionals.length && !subs.length) root.positionals = shellPositionals(text, scriptName);
   // A lone `$1` the usage text names: `Usage: script.sh <file>`.
   if (!root.positionals.length && usage) {
     const u = /usage:\s*\S+\s+([^\n]*)/i.exec(usage)?.[1];
