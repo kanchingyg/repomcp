@@ -11,7 +11,7 @@ const require = createRequire(import.meta.url);
 const Ajv = require("ajv");
 const ajv = new Ajv({ strict: false, validateFormats: false });
 
-export const BAR = { verdict: 0.9, sanity: 0.9, smoke: 0.75, leaks: 0, medianInspectMs: 1000, budgetFit: 1.0, budgetTokens: 8000 };
+export const BAR = { ambiguousMax: 0.2, verdict: 0.9, sanity: 0.9, smoke: 0.75, leaks: 0, medianInspectMs: 1000, budgetFit: 1.0, budgetTokens: 8000 };
 const tok = (s) => Math.ceil(s.length / 3.5);
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 const PROFILES = [{ id: "default", flags: [] }, { id: "8k", flags: ["--budget", String(BAR.budgetTokens)] }];
@@ -108,8 +108,13 @@ async function runOne(bin, e, mock) {
   r.inspectMs = warm.ms;
   let v = {};
   try { v = JSON.parse(warm.out); } catch { try { v = JSON.parse(ins.out); } catch { /* exit 1 */ } }
-  r.kind = v.kind ?? "?"; r.fit = Boolean(v.fit);
-  r.verdictOk = r.fit === e.fit && (!e.fit || r.kind === e.kind);
+  r.kind = v.kind ?? "?"; r.fit = v.fit === true;
+  // "ambiguous" is an answer, not a fit: it counts as correct only when the label's surface is among the top 3 candidates (a spec/command named by the label's `surface` regex when it has one).
+  r.ambiguous = v.fit === "ambiguous";
+  const surfKinds = { api: ["openapi", "routes"], cli: ["cli"], mcp: ["mcp"] }[e.kind] ?? [];
+  const top3 = (v.candidates ?? []).slice(0, 3);
+  r.ambiguousOk = r.ambiguous && e.fit && top3.some((c) => surfKinds.includes(c.kind) && (!e.surface || new RegExp(e.surface).test(`${c.source} ${c.choose}`)));
+  r.verdictOk = r.ambiguous ? r.ambiguousOk : r.fit === e.fit && (!e.fit || r.kind === e.kind);
   const all = (v.tools ?? []).map((t) => ({ ...t, inputSchema: t.inputSchema }));
   // inspect --json omits schemas; fetch full tool list (all, incl. writes) for names/descriptions/required
   let full = all;
@@ -119,7 +124,7 @@ async function runOne(bin, e, mock) {
   }
   r.tools = all.length;
   r.writeTools = all.filter((t) => t.mutates).length;
-  if (!e.fit) { r.pass = r.verdictOk; return r; }
+  if (!e.fit || r.ambiguous) { r.pass = r.verdictOk; return r; }
   const mutating = new Set(all.filter((t) => t.mutates).map((t) => t.name));
   const smoke = e.smoke;
   const api = ["api"].includes(e.kind) && v.primary?.kind !== "mcp";
@@ -180,8 +185,8 @@ async function runOne(bin, e, mock) {
 }
 
 export async function runExternal(bin, names = []) {
-  const group = (e) => (e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
-  const want = process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
+  const group = (e) => (e.fresh3 ? "fresh3" : e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
+  const want = process.env.FRESH3 === "1" ? "fresh3" : process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
   fetchAll(names.length ? names : corpus.filter((e) => group(e) === want).map((e) => e.name));
   const mock = await startMock();
   // HOLDOUT=1 runs only the repos that were not looked at while fixing; default runs the tuning set.
@@ -212,11 +217,14 @@ const pct = (n, d) => (d ? n / d : 1);
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 
 function summarize(rows) {
-  const fit = rows.filter((r) => r.expect.endsWith("/fit"));
+  // An ambiguous answer serves nothing, so it has no tool list to check or call: it leaves the sanity/smoke denominators and is reported as its own rate.
+  const fit = rows.filter((r) => r.expect.endsWith("/fit") && !r.ambiguous);
   const smokeable = (p) => fit.filter((r) => r[p] && r[p].smoke !== "n/a");
   const m = {
     repos: rows.length,
     verdict: pct(rows.filter((r) => r.verdictOk).length, rows.length),
+    ambiguousRate: pct(rows.filter((r) => r.ambiguous).length, rows.length),
+    ambiguousOf: `${rows.filter((r) => r.ambiguous).length}/${rows.length} (${rows.filter((r) => r.ambiguousOk).length} correct)`,
     sanity: pct(fit.filter((r) => r.default && !r.default.error && !r.default.sanity.length).length, fit.length),
     smokeDefault: pct(smokeable("default").filter((r) => r.default.smoke === "ok").length, smokeable("default").length),
     smoke8k: pct(smokeable("8k").filter((r) => r["8k"].smoke === "ok").length, smokeable("8k").length),
@@ -229,7 +237,7 @@ function summarize(rows) {
     medianTokensDefault: median(fit.map((r) => r.default?.tokens ?? 0)),
     medianTokens8k: median(fit.map((r) => r["8k"]?.tokens ?? 0)),
   };
-  m.promising = m.verdict >= BAR.verdict && m.sanity >= BAR.sanity && m.smokeDefault >= BAR.smoke && m.smoke8k >= BAR.smoke && m.leaks <= BAR.leaks && m.medianInspectMs < BAR.medianInspectMs && m.budgetFit >= BAR.budgetFit;
+  m.promising = m.ambiguousRate < BAR.ambiguousMax && m.verdict >= BAR.verdict && m.sanity >= BAR.sanity && m.smokeDefault >= BAR.smoke && m.smoke8k >= BAR.smoke && m.leaks <= BAR.leaks && m.medianInspectMs < BAR.medianInspectMs && m.budgetFit >= BAR.budgetFit;
   return { rows, metrics: m };
 }
 
@@ -239,9 +247,9 @@ export function report(res, outBase) {
   const md = [
     "| repo | expect | got | tools | inspect ms | tok | smoke | tok 8k | smoke 8k | real | issues |",
     "|---|---|---|---|---|---|---|---|---|---|---|",
-    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | real ${r.default?.real ?? "-"} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
+    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.ambiguous ? "ambiguous" : r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | real ${r.default?.real ?? "-"} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
     "",
-    `verdict ${f(m.verdict)} (bar ${f(BAR.verdict)}) | sanity ${f(m.sanity)} (${f(BAR.sanity)}) | smoke default ${f(m.smokeDefault)} / 8k ${f(m.smoke8k)} (${f(BAR.smoke)}) | leaks ${m.leaks} (0) | real-command smoke ${f(m.realSmoke)} (${m.realSmokeOf}, reported only) | median inspect ${m.medianInspectMs}ms (<${BAR.medianInspectMs}) | 8k fit ${f(m.budgetFit)} (100%) | median tokens default ${m.medianTokensDefault}, 8k ${m.medianTokens8k}`,
+    `verdict ${f(m.verdict)} (bar ${f(BAR.verdict)}) | ambiguous ${m.ambiguousOf} = ${f(m.ambiguousRate)} (must stay under ${f(BAR.ambiguousMax)}) | sanity ${f(m.sanity)} (${f(BAR.sanity)}) | smoke default ${f(m.smokeDefault)} / 8k ${f(m.smoke8k)} (${f(BAR.smoke)}) | leaks ${m.leaks} (0) | real-command smoke ${f(m.realSmoke)} (${m.realSmokeOf}, reported only) | median inspect ${m.medianInspectMs}ms (<${BAR.medianInspectMs}) | 8k fit ${f(m.budgetFit)} (100%) | median tokens default ${m.medianTokensDefault}, 8k ${m.medianTokens8k}`,
     `PROMISING: ${m.promising ? "YES" : "NO"}`,
   ].join("\n");
   if (outBase) { mkdirSync(join(outBase, ".."), { recursive: true }); writeFileSync(`${outBase}.json`, JSON.stringify(res, null, 1)); writeFileSync(`${outBase}.md`, md + "\n"); }

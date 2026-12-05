@@ -92,7 +92,9 @@ describe("targets and report", () => {
     const whole = await resolveTarget(dir);
     const report = inspectReport(whole, await detectRepo(whole.root, {}), {});
     expect(report.specFiles).toHaveLength(2);
-    expect(report.exit).toBe(0);
+    // Two equal specs side by side: nothing is served until one is chosen, and the answer names the flags.
+    expect(report).toMatchObject({ fit: "ambiguous", servable: false, exit: 2 });
+    expect((report.choose as { flags: string }[]).map((c) => c.flags).sort()).toEqual(["--spec a/openapi.json", "--spec b/openapi.json"]);
 
     const empty = await resolveTarget(tmp());
     const r2 = inspectReport(empty, await detectRepo(empty.root, {}), {});

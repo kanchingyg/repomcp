@@ -96,7 +96,8 @@ export function inspectReport(target: ResolvedTarget, v: Verdict, opts: ServeOpt
     servable,
     writeTools: base.tools.filter((x) => x.mutates).length,
     specFiles: specs,
-    whatWouldFit: whatWouldFit(v),
+    whatWouldFit: v.ambiguous ? [] : whatWouldFit(v),
+    choose: v.ambiguous ? v.shortlist?.map((c) => ({ kind: c.kind, source: c.source, score: c.score, flags: c.choose, command: `repomcp inspect ${t} ${c.choose}` })) : undefined,
     next: servable ? { tools: `repomcp tools ${t}`, call: firstRead ? `repomcp call ${t} ${firstRead} '{}'` : undefined, add: `repomcp add ${t}` } : undefined,
     exit: servable ? EXIT.ok : EXIT.notFit,
   };
@@ -104,7 +105,8 @@ export function inspectReport(target: ResolvedTarget, v: Verdict, opts: ServeOpt
 
 function inspectText(r: Record<string, any>): string {
   const p = r.primary as Record<string, any> | null;
-  const lines = [`fit: ${r.fit ? "yes" : "no"}  kind: ${r.kind}  ${r.reason}`];
+  const lines = [`fit: ${r.fit === "ambiguous" ? "ambiguous" : r.fit ? "yes" : "no"}  kind: ${r.kind}  ${r.reason}`];
+  for (const c of r.choose ?? []) lines.push(`choose: ${c.command}  (${c.kind} ${c.source}, score ${c.score})`);
   if (p) {
     lines.push(`serving: ${p.label} (${p.kind}, ${p.source}), ${r.tools.length} tools, ${r.writeTools} write${p.executable ? "" : ", not runnable yet"}${p.baseUrl ? `, base ${p.baseUrl}` : ""}`);
     if (p.auth?.length) lines.push(`auth: ${p.auth.join(", ")} (set REPOMCP_AUTH)`);

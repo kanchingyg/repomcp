@@ -1,3 +1,4 @@
+import type { Candidate } from "./rank.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 
@@ -34,4 +35,10 @@ export type Verdict = {
   /** Surfaces found but not served by default, with why. */
   skipped: { kind: SurfaceKind; source: string; why: string }[];
   hints: string[];
+  /** Every surface found, best first, with its score and the signals behind it. */
+  candidates?: Candidate[];
+  /** True when several surfaces fit about equally: nothing is served until one is chosen. */
+  ambiguous?: boolean;
+  /** With `ambiguous`: the top candidates and the flags that pick each. */
+  shortlist?: Candidate[];
 };

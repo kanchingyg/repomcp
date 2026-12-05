@@ -176,6 +176,52 @@ function nativeCli(root: string, file: string, bin: string): DeclaredCli | undef
   return { ...common, dir, install: ["cmake", "--install", out], prepare: [...submodules(dir), ["cmake", "-S", dir, "-B", out, "-DCMAKE_BUILD_TYPE=Release", `-DCMAKE_INSTALL_PREFIX=${prefix}`], ["cmake", "--build", out, `-j${jobs}`]], hint: `build and install it first: cmake -B build && cmake --build build && cmake --install build --prefix ${prefix} (or use --install)` };
 }
 
+
+/** Sibling packages of a JS workspace that `dir`'s package depends on and that are not built yet, leaves first: a build of the package fails without them. */
+function workspaceBuilds(dir: string, pkg: { name?: string; dependencies?: Record<string, string> }, pm: string[]): string[][] {
+  let rootDir = dirname(dir);
+  let members: string[] = [];
+  for (let i = 0; i < 4 && !members.length; i++, rootDir = dirname(rootDir)) {
+    try {
+      const ws = (JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8")) as { workspaces?: string[] | { packages?: string[] } }).workspaces;
+      const globs = Array.isArray(ws) ? ws : ws?.packages ?? [];
+      for (const g of globs) {
+        if (g.endsWith("/*")) {
+          try {
+            members.push(...readdirSync(join(rootDir, g.slice(0, -2))).map((n) => join(rootDir, g.slice(0, -2), n)));
+          } catch {
+            /* no such folder */
+          }
+        } else if (!g.includes("*")) members.push(join(rootDir, g));
+      }
+    } catch {
+      /* no package.json here */
+    }
+  }
+  const byName = new Map<string, { dir: string; pkg: { dependencies?: Record<string, string>; scripts?: Record<string, string>; main?: string } }>();
+  for (const m of members) {
+    try {
+      const p = JSON.parse(readFileSync(join(m, "package.json"), "utf8")) as { name?: string; dependencies?: Record<string, string>; scripts?: Record<string, string>; main?: string };
+      if (p.name) byName.set(p.name, { dir: m, pkg: p });
+    } catch {
+      /* not a package */
+    }
+  }
+  const order: string[][] = [];
+  const seen = new Set<string>([pkg.name ?? ""]);
+  const visit = (deps: Record<string, string> | undefined) => {
+    for (const d of Object.keys(deps ?? {})) {
+      const sib = byName.get(d);
+      if (!sib || seen.has(d)) continue;
+      seen.add(d);
+      visit(sib.pkg.dependencies);
+      if (sib.pkg.scripts?.build && (!sib.pkg.main || !existsSync(join(sib.dir, sib.pkg.main)))) order.push(pm.includes("pnpm") ? [...pm, "--dir", sib.dir, "run", "build"] : ["npm", "run", "build", "--prefix", sib.dir]);
+    }
+  };
+  visit(pkg.dependencies);
+  return order;
+}
+
 export function findDeclaredClis(root: string): DeclaredCli[] {
   const out: DeclaredCli[] = [];
   for (const file of manifests(root)) {
@@ -201,7 +247,9 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
         const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean; scripts?: Record<string, string>; main?: string; dependencies?: Record<string, string> };
         const bins = typeof pkg.bin === "string" ? [basename(pkg.name ?? "cli")] : Object.keys(pkg.bin ?? {});
         const targets = typeof pkg.bin === "string" ? [pkg.bin] : Object.values(pkg.bin ?? {});
-        const unbuilt = Boolean(pkg.scripts?.build) && targets.some((t) => !existsSync(join(dir, t)));
+        // A bin stub that imports `dist/` (main/module) is as unbuilt as a missing bin.
+        const entries = [...targets, pkg.main, (pkg as { module?: string }).module].filter((t): t is string => typeof t === "string");
+        const unbuilt = Boolean(pkg.scripts?.build) && entries.some((t) => !existsSync(join(dir, t)));
         // A pnpm workspace (catalog:/workspace: dependencies) cannot be installed by npm.
         const pm = existsSync(join(dirname(file), "pnpm-lock.yaml")) || existsSync(join(root, "pnpm-lock.yaml")) ? ["npx", "-y", "pnpm"] : ["npm"];
         // A package installed from a checkout has no node_modules until someone installs its dependencies; without them the bin dies on its first import.
@@ -210,7 +258,7 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
         const jake = existsSync(join(dir, "jakefile.js")) ? readFileSync(join(dir, "jakefile.js"), "utf8") : "";
         const jakeTask = /\btask\(\s*['"]compile['"]/.test(jake) ? "compile" : /\btask\(\s*['"]build['"]/.test(jake) ? "build" : undefined;
         const jakeBuild = !unbuilt && jakeTask && typeof pkg.main === "string" && !existsSync(join(dir, pkg.main)) ? [[...pm, "install", "--ignore-scripts"], ["npx", "jake", jakeTask]] : undefined;
-        const prepare = jakeBuild ?? (unbuilt ? [[...pm, "install", "--ignore-scripts"], [...pm, "run", "build"]] : needsDeps ? [[...pm, "install", "--ignore-scripts", "--omit=dev"]] : undefined);
+        const prepare = jakeBuild ?? (unbuilt ? [[...pm, "install", "--ignore-scripts"], ...workspaceBuilds(dir, pkg, pm), [...pm, "run", "build"]] : needsDeps ? [[...pm, "install", "--ignore-scripts", pm.includes("pnpm") ? "--prod" : "--omit=dev"]] : undefined);
         for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)], prepare });
       } catch {
         /* bad json */
@@ -254,7 +302,7 @@ export const HELPER_DIRS = new Set(["extra", "tools", "tool", "util", "utils", "
 const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** What the repo calls itself: its folder, and the names its root manifests declare. */
-function projectNames(root: string): Set<string> {
+export function projectNames(root: string): Set<string> {
   const names = new Set<string>();
   const add = (n?: string) => {
     const v = normName((n ?? "").replace(/^@[^/]+\//, "").split("/").pop() ?? "");
@@ -285,7 +333,7 @@ function projectNames(root: string): Set<string> {
 }
 
 /** What the README shows in code (fenced blocks and inline spans): the commands it tells people to type. */
-function readmeText(root: string): string {
+export function readmeText(root: string): string {
   for (const f of ["README.md", "README.rst", "README.txt", "README", "readme.md"]) {
     try {
       const text = readFileSync(join(root, f), "utf8").slice(0, 300_000);
@@ -354,7 +402,7 @@ export function installCli(cli: DeclaredCli, root: string): { ok: boolean; outpu
   const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, cli.ecosystem === "c" ? cli.dir : root]];
   for (const [[cmd, ...args], cwd] of steps) {
     const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: installEnv() });
-    output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000);
+    output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-5000);
     if (r.status !== 0) return { ok: false, output };
   }
   return { ok: true, output };

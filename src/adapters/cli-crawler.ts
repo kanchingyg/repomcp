@@ -47,7 +47,8 @@ export function childEnv(): NodeJS.ProcessEnv {
 export function installEnv(): NodeJS.ProcessEnv {
   const net = /^(https?_proxy|all_proxy|no_proxy|ssl_cert_(file|dir)|requests_ca_bundle|curl_ca_bundle|node_extra_ca_certs|npm_config_\w+|uv_\w+|pip_\w+|cargo_\w+|rustup_\w+|go(proxy|sumdb|nosumdb|flags|path|cache|bin))$/i;
   const secret = /token|auth|password|secret|key|cookie/i;
-  return { ...childEnv(), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => net.test(k) && !secret.test(k))) };
+  // CI=true: installers (pnpm) refuse to change node_modules without a terminal otherwise.
+  return { ...childEnv(), CI: "true", ...Object.fromEntries(Object.entries(process.env).filter(([k]) => net.test(k) && !secret.test(k))) };
 }
 
 /** Environment for running a crawled tool: the operator's own, minus repomcp's settings. */

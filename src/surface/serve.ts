@@ -287,8 +287,9 @@ export function verdictReport(v: Verdict, opts: ServeOptions = {}): Record<strin
   return {
     root: v.root,
     kind: v.kind,
-    fit: v.fit,
+    fit: v.ambiguous ? "ambiguous" : v.fit,
     reason: v.reason,
+    candidates: v.candidates?.map((c) => ({ kind: c.kind, source: c.source, score: c.score, signals: c.signals, choose: c.choose })),
     primary: v.primary ? surf(v.primary) : null,
     skipped: v.skipped,
     hints: v.hints,
