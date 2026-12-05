@@ -689,8 +689,11 @@ function shellUsageText(text: string, scriptName: string): string {
   USAGE_FN.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = USAGE_FN.exec(text))) {
-    const end = text.indexOf("\n}", m.index);
-    const body = text.slice(m.index + m[0].length, end < 0 ? undefined : end);
+    // `usage(){ echo "..."; exit 1; }` closes on its own line; a long one closes at the next line that starts with a brace.
+    const open = m.index + m[0].length - 1;
+    let end = closeIdx(text, open);
+    if (end < 0 || end - open > 8000) end = text.indexOf("\n}", m.index);
+    const body = text.slice(open + 1, end < 0 ? undefined : end);
     heredocs(body);
     for (const e of body.matchAll(/^\s*(?:echo(?:\s+-e)?|printf)\s+(?:'([^'\n]*)'|"((?:[^"\\\n]|\\.)*)")/gm)) parts.push((e[1] ?? e[2]).replace(/\\n/g, "\n").replace(/\\t/g, "  ").replace(/\\(["$`\\])/g, "$1"));
   }
@@ -717,7 +720,7 @@ function shortDescription(usage: string, letter: string): string | undefined {
 }
 
 /** Positional arguments a script documents without a usage block: `#$1 : URL to fetch` header lines, a `USAGE: name A B` message, a `$# -ne 2` check. */
-function shellPositionals(text: string, scriptName: string): ParsedCliFlag[] {
+function shellPositionals(text: string, scriptName: string, hasFlags: boolean): ParsedCliFlag[] {
   const out: ParsedCliFlag[] = [];
   const docs = new Map<number, string>();
   for (const l of text.split(/\r?\n/).slice(0, 40)) {
@@ -731,7 +734,7 @@ function shellPositionals(text: string, scriptName: string): ParsedCliFlag[] {
     const cleaned = usage.replace(/\\e\[[0-9;]*m/g, " ").replace(/\[-[^\]]*\]/g, " ").replace(/(?:^|\s)--?[\w-]+(?:[ =](?:<[^>]+>|[A-Z][A-Z0-9_]*))?/g, " ");
     for (const m of cleaned.matchAll(/<([\w.-]+?)(?:\.\.\.)?>|\[([\w.-]+?)(?:\.\.\.)?\]|(?:^|\s)([A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*)(?=\s|$)/g)) named.push({ label: m[1] ?? m[2] ?? m[3], optional: m[2] !== undefined });
   }
-  const count = Number(/\[\s*\$#\s*-(?:ne|lt|eq)\s*([1-9])\s*\]/.exec(text)?.[1] ?? 0);
+  const count = hasFlags ? 0 : Number(/\[\s*\$#\s*-(?:ne|lt|eq)\s*([1-9])\s*\]/.exec(text)?.[1] ?? 0);
   const n = Math.max(named.length, docs.size ? Math.max(...docs.keys()) : 0, count);
   for (let i = 1; i <= Math.min(n, 6); i++) {
     const label = named[i - 1]?.label ?? `arg${i}`;
@@ -804,7 +807,7 @@ export function shellOptions(text: string, scriptName: string): StaticCmd | unde
     }
   }
   const root: StaticCmd = { summary: parsed?.summary, flags: dropHelp(flags), positionals: parsed?.positionals ?? [], subs };
-  if (!root.positionals.length && !subs.length) root.positionals = shellPositionals(text, scriptName);
+  if (!root.positionals.length && !subs.length) root.positionals = shellPositionals(text, scriptName, root.flags.length > 0);
   // A lone `$1` the usage text names: `Usage: script.sh <file>`.
   if (!root.positionals.length && usage) {
     const u = /usage:\s*\S+\s+([^\n]*)/i.exec(usage)?.[1];

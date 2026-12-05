@@ -169,14 +169,16 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   }
 
   // The smallest repos: a lone script that parses arguments, a Makefile/justfile/package.json scripts used as a tool box.
-  const { found: scripts, unsafe: unsafeScripts } = findScripts(root);
+  const { found: scripts, unsafe: unsafeScripts, bare: bareScripts } = findScripts(root);
   const readmeAll = readmeText(root);
   const mentions = (w: string) => w.length > 2 && readmeAll.includes(w);
   const addSmall = () => {
     for (let i = entries.length - 1; i >= 0; i--) if (entries[i].script || entries[i].scripts || entries[i].tasks) entries.splice(i, 1);
     const f = facts();
     // Several scripts and no package manifest: a script collection, each script its own tool. Otherwise each script is a weak candidate on its own.
-    const members = scripts.filter((sc) => sc.spec || opts.install);
+    const specMembers = scripts.filter((sc) => sc.spec || opts.install);
+    // Runnable scripts with no option parser join a collection that already has scripts with options.
+    const members = specMembers.length >= 1 && !declared.length ? [...specMembers, ...bareScripts] : specMembers;
     const manifest = ["package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "go.mod", "CMakeLists.txt"].some((m) => existsSync(join(root, m)));
     if (members.length >= 2 && !manifest && !declared.length) {
       entries.push({ cand: scoreScriptCollection({ count: members.length, mentioned: members.some((sc) => mentions(sc.rel) || mentions(sc.bin)), dirs: new Set(members.map((m) => dirname(m.rel))).size }, f), scripts: members });

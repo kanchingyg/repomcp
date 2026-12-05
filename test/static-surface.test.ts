@@ -125,3 +125,28 @@ describe("compiled and packaged CLIs", () => {
     expect(tn(v)).toContain("cli_zzbox_list");
   });
 });
+
+describe("scripts without an option parser inside a collection", () => {
+  it("serves a runnable script with no parser as a free-arguments tool next to scripts that have options", async () => {
+    const dir = repo({
+      "README.md": "# macbox\nScripts for macOS admins.\n",
+      "list_things.py": '#!/usr/bin/env python3\n"""List the things we know about."""\nprint("things")\n',
+      "install_it.py": 'import argparse\np = argparse.ArgumentParser(description="Install it")\np.add_argument("--seed")\np.parse_args()\nif __name__ == "__main__":\n    pass\n',
+    });
+    const { chmodSync } = await import("node:fs");
+    chmodSync(join(dir, "list_things.py"), 0o755);
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(true);
+    expect(tn(v)).toEqual(["cli_install_it", "cli_list_things"]);
+    const bare = v.primary!.tools.find((t) => t.name === "cli_list_things")!;
+    expect(bare.description).toMatch(/List the things/);
+    expect(Object.keys(bare.inputSchema.properties ?? {})).toEqual(["args"]);
+    expect(await v.primary!.handlers.cli_list_things({})).toBe("things");
+  });
+
+  it("a lone parser-less script is still not served", async () => {
+    const dir = repo({ "run.py": '#!/usr/bin/env python3\nprint("hi")\n' });
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(false);
+  });
+});

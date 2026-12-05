@@ -18,7 +18,7 @@ import type { Surface } from "./types.js";
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "examples", "example", "fixtures", "docs", "e2e", "testdata", "migrations"]);
 const NOT_ENTRY = /^(setup|conftest|__init__|__main__|manage|noxfile|fabfile|tasks|webpack\.config|vite\.config|rollup\.config|jest\.config|eslint\.config|babel\.config|gulpfile|gruntfile)\.|^test_|_test\.|\.test\.|\.spec\.|\.config\./i;
 
-export type ScriptFile = { file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
+export type ScriptFile = { file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** A script meant to be run (shebang or executable) that has no option parser: one tool with free arguments, only inside a script collection. */ bare?: boolean; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
 
 const read = (f: string, max = 200_000) => {
   try {
@@ -32,8 +32,9 @@ const read = (f: string, max = 200_000) => {
  * Runnable scripts with command-line options. Options are read from the source (static-opts.ts), so describing a script never runs it.
  * A script whose options cannot be read statically is served only after --install, and only when it answers --help safely.
  */
-export function findScripts(root: string): { found: ScriptFile[]; unsafe: string[] } {
+export function findScripts(root: string): { found: ScriptFile[]; unsafe: string[]; bare: ScriptFile[] } {
   const found: ScriptFile[] = [];
+  const bare: ScriptFile[] = [];
   const unsafe: string[] = [];
   const walk = (dir: string, depth: number) => {
     let entries: string[];
@@ -85,9 +86,11 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
       const stem = basename(e, ext).replace(/[^A-Za-z0-9._-]+/g, "_");
       if (!SAFE_BIN.test(stem)) continue;
       const spec = staticOptions(abs, text);
+      const meant = Boolean(shebang) || (st.mode & 0o111) !== 0;
       if (spec) signals.unshift(`options read from its source (${spec.flags.length} options${spec.subs.length ? `, ${spec.subs.length} commands` : ""})`);
       else if (!safe) {
         unsafe.push(rel);
+        if (meant) bare.push({ file: abs, rel, interpreter, bin: stem, signals: ["a runnable script without an option parser"], stem, bare: true });
         continue;
       }
       found.push({ file: abs, rel, interpreter, bin: stem, signals, stem, spec });
@@ -97,11 +100,11 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
   walk(root, 0);
   // Two scripts of one name in different folders: the second is named after its folder.
   const seen = new Set<string>();
-  for (const f of found) {
+  for (const f of [...found, ...bare]) {
     if (seen.has(f.bin)) f.bin = `${basename(join(f.file, ".."))}_${f.stem}`.replace(/[^A-Za-z0-9._-]+/g, "_");
     seen.add(f.bin);
   }
-  return { found, unsafe };
+  return { found, unsafe, bare: bare.slice(0, 20) };
 }
 
 /** An executable stand-in outside the repo that starts the script with its interpreter, so it can be crawled like any command. */
@@ -132,6 +135,37 @@ export function staticScriptSurface(sc: ScriptFile, label = `${sc.bin} (${sc.int
   };
 }
 
+const firstLine = (t: string): string | undefined => {
+  const doc = /^(?:#!.*\n)?(?:\s*#.*\n)*\s*(?:"""|\'\'\')\s*([\s\S]*?)(?:"""|\'\'\')/.exec(t)?.[1]?.trim().split(/\n\s*\n/)[0]?.replace(/\s+/g, " ");
+  if (doc) return doc.slice(0, 200);
+  for (const l of t.split(/\r?\n/).slice(0, 25)) {
+    const m = /^\s*(?:#|\/\/)\s*(?!!|-\*-|coding|vim:|shellcheck|eslint|copyright|license|SPDX)(\S.{8,})$/i.exec(l);
+    if (m && !/^[=#*-]+$/.test(m[1])) return m[1].trim().slice(0, 200);
+  }
+  return undefined;
+};
+
+/** A runnable script with no option parser: one tool taking free arguments. It reads as read-only only when its name says so. */
+export function bareScriptSurface(sc: ScriptFile): Surface {
+  const name = `cli_${sc.bin.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+  const mutates = !taskIsReadOnly(sc.stem);
+  const desc = firstLine(read(sc.file)) ?? sc.stem.replace(/[_-]+/g, " ");
+  const tool: RepomcpTool = {
+    name,
+    description: `${desc} (arguments are passed as they are; its options could not be read)`.slice(0, 300),
+    inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: "command-line arguments for the script" } } },
+    mutates,
+    annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true },
+  };
+  const handler: ToolHandler = async (a) => {
+    const args = Array.isArray(a.args) ? a.args.map(String) : [];
+    if (args.some((x) => x.includes("\0"))) throw new Error("bad argument");
+    const r = await runBinaryAsync(scriptShim(sc), args, 120_000);
+    return [r.stdout.trim(), r.stderr.trim() && `[stderr] ${r.stderr.trim()}`, r.code !== 0 && `[exit ${r.code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
+  };
+  return { kind: "cli", source: sc.rel, label: `${sc.bin} (${sc.interpreter} script)`, confidence: "low", executable: true, tools: [tool], handlers: { [name]: handler }, notes: [] };
+}
+
 /** A repo of several small scripts and no package manifest: each script is its own set of tools. */
 export async function scriptCollectionSurface(scripts: ScriptFile[], root: string, runtime: boolean): Promise<Surface> {
   const tools: RepomcpTool[] = [];
@@ -139,7 +173,8 @@ export async function scriptCollectionSurface(scripts: ScriptFile[], root: strin
   const notes: string[] = [];
   for (const sc of scripts) {
     let s: Surface | undefined;
-    if (sc.spec) s = staticScriptSurface(sc);
+    if (sc.bare) s = bareScriptSurface(sc);
+    else if (sc.spec) s = staticScriptSurface(sc);
     else if (runtime) s = await cliSurface(scriptCli(sc, root), root, scriptShim(sc));
     if (!s) continue;
     for (const t of s.tools) {
