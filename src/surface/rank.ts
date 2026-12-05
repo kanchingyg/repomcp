@@ -109,6 +109,30 @@ export function purposesOf(prose: string, names: Set<string>, len = 1400): Set<P
   return out;
 }
 
+const COURSE_WORDS = /\b(programming assignments?|assignments?|labs?|homework|coursework|course project|class project|syllabus|students?|teaching assistants?|autograder|grading|exercises)\b/gi;
+const COURSE_NOUN = /\b(class|course|university|college|school|semester|lecture)\b/i;
+const GRADE_TARGET = /^(submit|handin|hand-in|turnin|grade|autograde|grading)\s*:/m;
+
+/** A course or lab scaffold (assignment skeleton, student starter): the README speaks of assignments, labs or students in a class, or the Makefile has a submit/grade target. Its scripts are for students, not a tool. Returns the cause. */
+export function scaffoldCause(root: string, prose: string): string | undefined {
+  const head = prose.slice(0, 1400);
+  const words = new Set([...head.matchAll(COURSE_WORDS)].map((m) => m[0].toLowerCase()));
+  const course = COURSE_NOUN.test(head);
+  let target: string | undefined;
+  for (const f of ["Makefile", "makefile", "GNUmakefile", "justfile"]) {
+    try {
+      target = GRADE_TARGET.exec(readFileSync(join(root, f), "utf8"))?.[1];
+      if (target) break;
+    } catch {
+      /* next */
+    }
+  }
+  if (words.size >= 1 && course) return `README is about ${[...words][0]} in a ${COURSE_NOUN.exec(head)![0].toLowerCase()}`;
+  if (target && words.size >= 1) return `Makefile has a \`${target}\` target and README speaks of ${[...words][0]}`;
+  if (words.size >= 3) return `README speaks of ${[...words].slice(0, 3).join(", ")}`;
+  return undefined;
+}
+
 export function nameTokens(names: Set<string>): string[] {
   return [...names].filter((n) => n.length > 1);
 }
@@ -163,7 +187,7 @@ export function scoreSpec(s: SpecInfo, f: Facts): Candidate {
   return base();
 }
 
-export type CliInfo = { bin: string; relDir: string; ownMcp: "flag" | "stdio" | undefined; mentioned: number; hasSpec: boolean; serves?: boolean; mcpScore?: number; mcpSignals?: string[] };
+export type CliInfo = { bin: string; relDir: string; ownMcp: "flag" | "stdio" | undefined; mentioned: number; hasSpec: boolean; /** Options read from the command's own source and the README calls it with arguments: a documented command, whatever the README's first line says. */ documented?: boolean; serves?: boolean; mcpScore?: number; mcpSignals?: string[] };
 
 export function scoreCli(c: CliInfo, f: Facts): Candidate {
   const sig: string[] = [];
@@ -192,6 +216,7 @@ export function scoreCli(c: CliInfo, f: Facts): Candidate {
   if (f.isApp && m !== "exact") { score -= 20; sig.push("GUI app: this command is not its interface"); }
   if (f.headline.has("app") && !f.headline.has("cli") && !f.headline.has("framework") && !namedCli) { score -= 35; sig.push("README opens by describing an app/service, not a command-line tool"); }
   if (c.hasSpec) { score -= 20; sig.push("an API spec exists next to it: the CLI usually wraps it"); }
+  if (c.documented && !c.ownMcp) { score += 25; sig.push("its options are read from source and the README calls it with arguments"); }
   if (c.ownMcp) {
     score += c.ownMcp === "flag" ? 40 : 25;
     sig.push(c.ownMcp === "flag" ? "ships its own MCP server" : "depends on an MCP SDK");

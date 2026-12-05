@@ -93,3 +93,32 @@ describe("single-purpose repos", () => {
     expect(v.hints.join("\n")).toContain("https://mcp.thing.example/mcp");
   });
 });
+
+describe("generic classes from the niche3 misses", () => {
+  it("a course or lab scaffold is not a tool, and says why", async () => {
+    const v = await detectRepo(repo({
+      "README.md": "# PA\n\nThis is the programming assignment of the class Intro to Systems at a university.\n\nTo initialize, run `bash init.sh part1`.\n",
+      "init.sh": '#!/bin/bash\n# usage: init name\nfunction init() { echo $1; }\ninit "$1"\n',
+      Makefile: "submit:\n\tgit gc\n",
+    }, ["init.sh"]));
+    expect(v.fit).toBe(false);
+    expect(v.reason).toContain("scaffold");
+  });
+
+  it("a declared python command with a parser in source and README calls is served even when the README opens like an app", async () => {
+    const dir = repo({
+      "setup.py": 'from setuptools import setup\nsetup(name="thing", entry_points={"console_scripts": ["thg=thing.cli:main"]})\n',
+      "thing/__init__.py": "",
+      "thing/cli.py": 'import argparse\ndef main():\n    p = argparse.ArgumentParser()\n    p.add_argument("url")\n    p.add_argument("-q", "--quality")\n    p.add_argument("-o", "--output")\n    p.parse_args()\n',
+      "README.md": "# Thing\n\nA self-hosted web service API for fetching things.\n\n## CLI\n\n```bash\nthg https://x.example/a -q high -o out\n```\n",
+    });
+    const v = await detectRepo(dir);
+    expect(v.fit).toBe(true);
+    expect(v.primary?.tools.length).toBeGreaterThan(0);
+  });
+
+  it("npm scripts that are all lifecycle names are not a toolbox", async () => {
+    const v = await detectRepo(repo({ "package.json": '{"name":"x","private":true,"scripts":{"start":"node a","deploy":"d","test":"t"}}' }));
+    expect(v.primary).toBeUndefined();
+  });
+});

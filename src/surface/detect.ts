@@ -11,7 +11,7 @@ import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
 import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface, type StaticRoute } from "./routes.js";
-import { FIT_MIN, decide, readmeProse, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreScriptCollection, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
+import { FIT_MIN, decide, readmeProse, scaffoldCause, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreScriptCollection, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
 import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
 
 export type DetectOptions = {
@@ -147,7 +147,8 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       const mcp = declaresMcp(cli.dir, cli.bin) ?? (pkg ? "stdio" : undefined);
       const esc = cli.bin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const mentioned = (readme.match(new RegExp(`(?<![\\w-./])${esc}(?![\\w-])`, "g")) ?? []).length;
-      const cand = scoreCli({ bin: cli.bin, relDir: relative(root, cli.dir), ownMcp: mcp, mentioned, hasSpec: strongSpec, mcpScore: declaresMcp(cli.dir, cli.bin) ? undefined : pkg?.score, mcpSignals: pkg?.signals }, f);
+      const documented = !mcp && (cli.ecosystem === "python" || cli.ecosystem === "node") && staticForCli(cli) !== undefined && freeExamples(root, commandNames(cli.bin)).some((x) => (x.args.args as unknown[]).length > 0);
+      const cand = scoreCli({ bin: cli.bin, relDir: relative(root, cli.dir), ownMcp: mcp, mentioned, documented, hasSpec: strongSpec, mcpScore: declaresMcp(cli.dir, cli.bin) ? undefined : pkg?.score, mcpSignals: pkg?.signals }, f);
       entries.push({ cand, cli, mcp, pkg });
     }
     // MCP servers no declared command covers (a scoped bin name, a package that is only started through npx/uvx): their own candidates.
@@ -194,6 +195,9 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     for (const tf of findTasks(root, declared.length > 0)) entries.push({ cand: scoreTasks({ runner: tf.runner, rel: tf.rel, count: tf.tasks.length, mentioned: tf.tasks.some((t) => mentions(`${tf.runner === "npm" ? "npm run" : tf.runner} ${t.name}`)) }, f), tasks: tf });
   };
   addSmall();
+  // A course or lab scaffold: its scripts are for the students who fill it in.
+  const scaffold = scaffoldCause(root, readmeProse(root));
+  if (scaffold && !strongSpec) for (const e of entries) e.cand = { ...e.cand, score: Math.max(0, e.cand.score - 45), signals: [...e.cand.signals, `course/lab scaffold (${scaffold})`] };
   const unsafeHint = unsafeScripts.length && !scripts.length ? (`Scripts found but not served, because nothing says they handle --help safely (asking for help could run them): ${unsafeScripts.slice(0, 3).join(", ")}. Give one an argparse/click/getopts help, or wrap it in a Makefile target.`) : undefined;
 
   const prose = readmeProse(root).slice(0, 600);
@@ -223,7 +227,22 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       const compete = ranked.filter((e) => !e.cli || (!family.has(fewClis ? "*" : e.cli.manifest) && (family.add(fewClis ? "*" : e.cli.manifest), true)));
       const d = decide(compete.map((e) => e.cand));
       if (d.state === "clear") chosen = ranked.find((e) => e.cand === d.top);
-      else if (d.state === "ambiguous") ambiguous = d.shortlist;
+      else if (d.state === "ambiguous") {
+        // A candidate that would serve no tool is not a choice: only surfaces that can be listed stay on the shortlist. (A declared command that is not installed cannot be checked and stays.)
+        const live: Candidate[] = [];
+        for (const c of d.shortlist) {
+          const e = entries.find((x) => x.cand === c);
+          if (e && !e.cli && !e.pkg) {
+            let b = reuse.get(e);
+            if (!b) reuse.set(e, (b = await buildSurface(e, root, opts, hints, false)));
+            if (!b.surface.tools.length) continue;
+          }
+          live.push(c);
+        }
+        if (live.length >= 2) ambiguous = live;
+        else if (live.length === 1) chosen = entries.find((x) => x.cand === live[0]);
+        else hints.push(`Several surfaces scored close, but none of them lists a tool: ${d.shortlist.map((c) => `${c.kind} ${c.source}`).join(", ")}.`);
+      }
     }
     if (!chosen) break;
     // Only a project that is about MCP counts as "already an MCP server". A product with an MCP mode (an API server, a docs tool, an MCP-to-OpenAPI proxy) keeps its real purpose.
@@ -316,6 +335,10 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     kind = "cli";
     fit = false;
     reason = `Interactive: ${interactiveScripts[0].rel}: ${interactiveScripts[0].interactive}. A tool call has no terminal and stdin is closed, so it would wait for input that never comes; give it options (argparse, click, flags) first.`;
+  } else if (scaffold && !strongSpec) {
+    kind = "app";
+    fit = false;
+    reason = `Course or lab scaffold (${scaffold}): its scripts and tasks are for students working through it, not a tool to call.`;
   } else if (isApp) {
     kind = "app";
     fit = false;
@@ -335,7 +358,13 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     }
   }
   if (kind === "api" && primary?.kind === "routes") hints.push("Add an OpenAPI spec (openapi.json/yaml) to get exact parameters.");
-  if (ambiguous) for (const c of ambiguous) hints.push(`${c.kind} ${c.source} (score ${c.score}${c.signals.length ? `: ${c.signals.slice(0, 2).join("; ")}` : ""}): add ${c.choose}`);
+  if (ambiguous) {
+    for (const c of ambiguous) {
+      const b = [...reuse].find(([e]) => e.cand === c)?.[1];
+      const names = b?.surface.tools.length ? ` [${b.surface.tools.length} tools: ${b.surface.tools.slice(0, 4).map((t) => t.name).join(", ")}${b.surface.tools.length > 4 ? ", ..." : ""}]` : "";
+      hints.push(`${c.kind} ${c.source} (score ${c.score}${c.signals.length ? `: ${c.signals.slice(0, 2).join("; ")}` : ""})${names}: add ${c.choose}`);
+    }
+  }
 
   if (unsafeHint && !fit && kind !== "already-mcp" && !reason.startsWith("Interactive")) hints.push(unsafeHint);
   const cut = budgetHint();
@@ -426,7 +455,8 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
     if (bin) s = await run();
   }
   // Not installed and no install asked for: read the options from the sources. Nothing is built or run; a call needs the command on PATH (or --install).
-  if (!s.tools.length && !bin && !opts.install && !mcpMode) {
+  // Also when a command is installed but dies on --help (a package that does not declare its dependencies): the options are still in the source, and a call then fails honestly.
+  if (!s.tools.length && !mcpMode) {
     const spec = staticForCli(cli);
     if (spec) {
       const d = discoveryFromNodes(cli.bin, () => {
@@ -436,7 +466,7 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
       }, toNodes(spec), { about: manifestAbout(cli.manifest), examples: (path, parsed) => examplesFor(root, commandNames(cli.bin), path, parsed) });
       if (d.tools.length) {
         return {
-          surface: { kind: "cli", source: where, label: `${cli.bin} (${cli.ecosystem} CLI)`, confidence: "medium", executable: true, tools: d.tools, handlers: d.handlers, notes: [`${cli.bin}: options were read from the source; nothing was built or run. A call needs ${cli.bin} on PATH: rerun with --install to build it from this repo (trusted repos only), or install it yourself. Tools that do not read as read-only need --allow-write.`] },
+          surface: { kind: "cli", source: where, label: `${cli.bin} (${cli.ecosystem} CLI)`, confidence: "medium", executable: true, tools: d.tools, handlers: d.handlers, notes: [`${cli.bin}: options were read from the source; nothing was built or run${bin ? `; \`${cli.bin} --help\` itself failed, so a call may fail too` : ""}. A call needs ${cli.bin} on PATH: rerun with --install to build it from this repo (trusted repos only), or install it yourself. Tools that do not read as read-only need --allow-write.`] },
           ranBin: false,
         };
       }

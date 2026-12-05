@@ -262,7 +262,9 @@ export function findTasks(root: string, hasDeclaredCli: boolean): TaskFile[] {
       const file = join(root, "package.json");
       const pkg = JSON.parse(read(file)) as { scripts?: Record<string, string> };
       const tasks = Object.entries(pkg.scripts ?? {}).map(([name, cmd]): Task => ({ name, doc: `npm run ${name}: ${cmd}`.slice(0, 160), params: [] }));
-      const t = keep(tasks);
+      // Scripts that are all npm lifecycle names (start, deploy, ...) run the project itself: a toolbox has at least one task of its own.
+      const kept = keep(tasks);
+      const t = kept.every((x) => /^(start|serve|deploy|secrets?|preview|storybook|migrate)$/i.test(x.name)) ? [] : kept;
       if (t.length) out.push({ runner: "npm", file, rel: "package.json", tasks: t });
     } catch {
       /* no package.json */

@@ -1965,22 +1965,14 @@
     "repo": "0sir1ss/Carbon",
     "sha": "30b15a66a8aec7ddefffdfa782b3793b95c57d8a",
     "kind": "cli",
-    "fit": true,
+    "fit": false,
     "tools": [
-      1,
-      10
+      0,
+      0
     ],
-    "smoke": {
-      "tool": "@readonly",
-      "args": {},
-      "expect": "\\S"
-    },
-    "real": {
-      "args": {},
-      "expect": "\\S"
-    },
     "niche3": true,
-    "label": "README: a Python obfuscator run as `python carbon.py` (marked UNMAINTAINED); the README shows no options"
+    "label": "README: a Python obfuscator run as `python carbon.py` (marked UNMAINTAINED); the README shows no options",
+    "relabeled": "was cli/fit (label written from the README, which shows no options). The program asks for the file with input() and has no argument parser, so repomcp's 'interactive' answer is right; label corrected after seeing niche3's first run (disclosed in bench/README.md)"
   },
   {
     "name": "go-shellwords",
