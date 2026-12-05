@@ -4,10 +4,13 @@ import type { ToolHandler } from "../adapters/types.js";
 import { detectRepo, type DetectOptions } from "./detect.js";
 import type { Surface, Verdict } from "./types.js";
 
+/** Tool output cap for MCP replies, in characters. */
+export const MAX_REPLY_CHARS = 60_000;
+
 /** Above this many tools, list a few plus search/describe/call meta-tools. */
 export const LIST_LIMIT = 60;
 
-export type ServeOptions = DetectOptions & { allowWrite?: boolean; dryRun?: boolean; include?: string[]; exclude?: string[] };
+export type ServeOptions = DetectOptions & { allowWrite?: boolean; dryRun?: boolean; include?: string[]; exclude?: string[]; name?: string };
 
 function globToRe(g: string): RegExp {
   return new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
@@ -23,7 +26,16 @@ export function filterTools(tools: RepomcpTool[], include?: string[], exclude?: 
 export function buildToolset(surface: Surface, opts: ServeOptions = {}): { all: RepomcpTool[]; listed: RepomcpTool[]; handlers: Record<string, ToolHandler> } {
   const visible = filterTools(surface.tools, opts.include, opts.exclude).filter((t) => opts.allowWrite || !t.mutates);
   const handlers: Record<string, ToolHandler> = {};
-  for (const t of visible) if (surface.handlers[t.name]) handlers[t.name] = surface.handlers[t.name];
+  for (const t of visible) {
+    const h = surface.handlers[t.name];
+    if (!h) continue;
+    const required = t.inputSchema.required ?? [];
+    handlers[t.name] = (args) => {
+      const missing = required.filter((k) => args[k] === undefined);
+      if (missing.length) throw new Error(`${t.name}: missing required argument(s): ${missing.join(", ")}. Run describe_tool or: repomcp describe <target> ${t.name}`);
+      return h(args);
+    };
+  }
   if (visible.length <= LIST_LIMIT) return { all: visible, listed: visible, handlers };
 
   const search: RepomcpTool = {
@@ -60,12 +72,44 @@ export function buildToolset(surface: Surface, opts: ServeOptions = {}): { all: 
   return { all: [...visible, search, describe, call], listed, handlers };
 }
 
-export async function serve(root: string, opts: ServeOptions): Promise<Verdict> {
+/** What the agent should know about this server before its first call. */
+export function instructionsFor(surface: Surface, ts: { all: RepomcpTool[]; listed: RepomcpTool[] }, opts: ServeOptions = {}): string {
+  const writes = surface.tools.filter((t) => t.mutates).length;
+  const what = surface.kind === "cli" ? "commands of the CLI" : surface.kind === "library" ? "library functions" : "HTTP operations of the API";
+  const lines = [
+    `Tools for ${surface.label}: the ${what} found in the repo (${surface.kind}, from ${surface.source}). ${ts.all.length - (ts.all.length > ts.listed.length ? 3 : 0)} tools; names follow the repo's own operation names.`,
+  ];
+  if (ts.all.length > ts.listed.length) lines.push("Many tools: use search_tools to find one, describe_tool for its arguments, call_tool to run it.");
+  if (writes && !opts.allowWrite) lines.push(`${writes} state-changing tools are hidden. The user can restart the server with --allow-write to expose them.`);
+  if (opts.dryRun) lines.push("Dry run: state-changing calls are not executed.");
+  if (surface.auth?.length) lines.push("Auth comes from the server's environment (REPOMCP_AUTH); a 401/403 means it is missing or wrong.");
+  lines.push(`Replies over ${MAX_REPLY_CHARS} characters are truncated; narrow with the tool's filter/limit arguments.`);
+  return lines.join(" ");
+}
+
+/** Detect and build everything a transport needs. No I/O on stdin/stdout. */
+export async function prepare(root: string, opts: ServeOptions): Promise<{ verdict: Verdict; toolset?: ReturnType<typeof buildToolset>; instructions?: string }> {
   setGuards({ allowWrite: Boolean(opts.allowWrite), dryRun: Boolean(opts.dryRun) });
   const verdict = await detectRepo(root, opts);
-  if (!verdict.primary || verdict.primary.tools.length === 0) return verdict;
-  const ts = buildToolset(verdict.primary, opts);
-  startMcpServer({ repoRoot: root, tools: ts.all, listedTools: ts.listed, handlers: ts.handlers });
+  if (!verdict.primary || verdict.primary.tools.length === 0) return { verdict };
+  const toolset = buildToolset(verdict.primary, opts);
+  return { verdict, toolset, instructions: instructionsFor(verdict.primary, toolset, opts) };
+}
+
+/** stdio transport over a prepared toolset. */
+export async function serve(root: string, opts: ServeOptions): Promise<Verdict> {
+  const { verdict, toolset, instructions } = await prepare(root, opts);
+  if (!toolset || !verdict.primary) return verdict;
+  process.stderr.write(`repomcp: serving ${toolset.listed.length} of ${toolset.all.length} tools from ${verdict.primary.label}${opts.allowWrite ? "" : " (read-only)"}\n`);
+  startMcpServer({
+    repoRoot: root,
+    tools: toolset.all,
+    listedTools: toolset.listed,
+    handlers: toolset.handlers,
+    serverName: opts.name ? `repomcp-${opts.name}` : "repomcp",
+    instructions,
+    nCtx: Math.ceil(MAX_REPLY_CHARS / 1.2),
+  });
   return verdict;
 }
 

@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { introspectRepo } from "./introspect.js";
+import { suggestNames } from "./agent/errors.js";
 import { truncateToolOutput, DEFAULT_N_CTX } from "./checkpoints.js";
 import type { RepomcpTool } from "./types.js";
 export type { JsonSchemaProperty, JsonSchema, ToolAnnotations, RepomcpTool, InitOptions, DirtyToolCall, ChatMessage, ReasoningState, ProviderId } from "./types.js";
@@ -65,6 +66,9 @@ export type McpDispatchOptions = {
     handlers?: Record<string, ToolHandler>;
     pathToWsl?: boolean;
     nCtx?: number;
+    /** initialize.serverInfo.name and instructions, so the agent knows what these tools are for. */
+    serverName?: string;
+    instructions?: string;
 };
 
 /** Configuration and data shape for `JsonRpcMessage` (json rpc message). */
@@ -302,7 +306,7 @@ export function dispatchMcpMessage(msg: JsonRpcMessage, opts: McpDispatchOptions
     const handlers = opts.handlers ?? {};
     const toWsl = opts.pathToWsl ?? process.env.REPOMCP_PATH_WSL === "1";
     const nCtx = opts.nCtx ?? DEFAULT_N_CTX;
-    handleMessage(msg, tools, handlers, toWsl, nCtx, opts.listedTools);
+    handleMessage(msg, tools, handlers, toWsl, nCtx, opts.listedTools, { name: opts.serverName, instructions: opts.instructions });
 }
 function handleMessage(
     msg: JsonRpcMessage,
@@ -311,6 +315,7 @@ function handleMessage(
     toWsl: boolean,
     nCtx: number,
     listedTools?: RepomcpTool[],
+    info: { name?: string; instructions?: string } = {},
 ): void {
     const { id, method, params } = msg;
     if (method === "initialize") {
@@ -320,7 +325,8 @@ function handleMessage(
             result: {
                 protocolVersion: "2024-11-05",
                 capabilities: { tools: {} },
-                serverInfo: { name: "repomcp", version: packageVersion() },
+                serverInfo: { name: info.name ?? "repomcp", version: packageVersion() },
+                ...(info.instructions ? { instructions: info.instructions } : {}),
             },
         });
         return;
@@ -356,7 +362,7 @@ function handleMessage(
                     : target === "call_tool"
                         ? "call_tool cannot call itself."
                         : !known
-                            ? `Unknown tool: ${target}. Use search_tools to find the exact name.`
+                            ? `Unknown tool: ${target}.${suggestNames(target, tools.map((t) => t.name)).length ? ` Did you mean: ${suggestNames(target, tools.map((t) => t.name)).join(", ")}?` : " Use search_tools to find the exact name."}`
                             : "call_tool arguments must be an object.";
                 writeJsonRpcFrame({
                     jsonrpc: "2.0",
@@ -396,11 +402,12 @@ function handleMessage(
         void (async () => {
             try {
                 if (!handler) {
+                    const near = suggestNames(name, tools.map((t) => t.name));
                     writeJsonRpcFrame({
                         jsonrpc: "2.0",
                         id,
                         result: {
-                            content: [{ type: "text", text: "no handler" }],
+                            content: [{ type: "text", text: tool ? "no handler" : `Unknown tool: ${name}.${near.length ? ` Did you mean: ${near.join(", ")}?` : ""}` }],
                             isError: true,
                         },
                     });

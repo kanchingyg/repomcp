@@ -75,6 +75,11 @@ export function looksLikeSpec(abs: string): boolean {
 /** Find candidate spec files: conventional names anywhere, test fixtures last. */
 export function findSpecFiles(root: string): string[] {
   const out: string[] = [];
+  try {
+    if (statSync(root).isFile()) return [root];
+  } catch {
+    return [];
+  }
   const stack = [root];
   let seen = 0;
   while (stack.length && seen < MAX_FILES) {

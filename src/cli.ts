@@ -10,106 +10,11 @@ import {
 } from "./bridge.js";
 import { buildCatalog, type ToolsMode } from "./catalog.js";
 import { extractDocumentedScripts, discoverReadmeTools } from "./readme-tools.js";
+import { AGENT_COMMANDS, runAgentCommand, USAGE } from "./agent/run.js";
 import { initHarness } from "./harnesses.js";
 import { introspectRepoFull } from "./introspect.js";
 import { parseRemoteTarget, resolveRemoteTarget } from "./adapters/remote-target.js";
-import { detectRepo } from "./surface/detect.js";
-import { buildToolset, serve, verdictReport, type ServeOptions } from "./surface/serve.js";
-import type { SurfaceKind } from "./surface/types.js";
 import { reexecWithProxy } from "./proxy.js";
-
-const AGENT_COMMANDS = new Set(["inspect", "tools", "call", "serve"]);
-
-const USAGE = `repomcp: turn a repo's machine interface (OpenAPI spec, CLI, HTTP routes) into MCP tools.
-
-  repomcp inspect <target> [--json]          what the repo is, which surface fits, its tools
-  repomcp tools <target>                      tool list as JSON
-  repomcp call <target> <tool> ['{json}']     run one tool, print JSON result
-  repomcp serve <target>                      stdio MCP server (same as <target> --mcp)
-
-<target>: a path, github:owner/repo, https://github.com/owner/repo, or an https URL to an OpenAPI spec.
-Flags: --base-url URL  --surface openapi|cli|routes  --install  --allow-write  --dry-run
-       --include 'glob,glob'  --exclude 'glob,glob'  --legacy (old all-adapters pipeline)
-Env:   REPOMCP_AUTH, REPOMCP_AUTH_<SCHEME>, REPOMCP_HEADERS='{"X-Key":"..."}', REPOMCP_BASE_URL
-`;
-
-/** Local path or remote target to a directory, plus a default base URL for spec URLs. */
-async function resolveTarget(arg: string | undefined): Promise<{ root: string; specUrl?: string }> {
-    if (!arg || arg.startsWith("-")) return { root: process.cwd() };
-    const local = resolveRepoRootFromArg(arg);
-    if (local) return { root: local };
-    if (!looksLikeRemoteTarget(arg)) throw new Error(`Not a directory or remote target: ${arg}`);
-    const r = await resolveRemoteTarget(arg);
-    return { root: r.localPath, specUrl: r.kind === "openapi-url" ? arg : undefined };
-}
-
-function serveOptions(argv: string[], specUrl?: string): ServeOptions {
-    const list = (f: string) => flagValue(argv, f)?.split(",").map((x) => x.trim()).filter(Boolean);
-    return {
-        baseUrl: flagValue(argv, "--base-url"),
-        specUrl,
-        surface: flagValue(argv, "--surface") as SurfaceKind | undefined,
-        install: argv.includes("--install"),
-        allowWrite: argv.includes("--allow-write"),
-        dryRun: argv.includes("--dry-run"),
-        include: list("--include"),
-        exclude: list("--exclude"),
-    };
-}
-
-function printJson(v: unknown): void {
-    process.stdout.write(`${JSON.stringify(v, null, 2)}\n`);
-}
-
-async function runAgentCommand(argv: string[]): Promise<void> {
-    const [cmd, targetArg, ...rest] = argv;
-    const { root, specUrl } = await resolveTarget(targetArg);
-    const opts = serveOptions(rest, specUrl);
-    if (cmd === "serve") {
-        const v = await serve(root, opts);
-        if (!v.primary || v.primary.tools.length === 0) {
-            process.stderr.write(`repomcp: nothing to serve. ${v.reason}\n${v.hints.join("\n")}\n`);
-            process.exitCode = 2;
-        }
-        return;
-    }
-    const v = await detectRepo(root, opts);
-    if (cmd === "inspect") {
-        const report = verdictReport(v, opts);
-        if (rest.includes("--json") || !process.stdout.isTTY) return printJson(report);
-        const p = v.primary;
-        process.stdout.write(`${v.root}\nkind: ${v.kind}   fit: ${v.fit ? "yes" : "no"}\n${v.reason}\n`);
-        if (p) process.stdout.write(`\nserving: ${p.label} from ${p.source} (${p.tools.length} tools${p.executable ? "" : ", not executable yet"})\n`);
-        for (const t of (report.tools as { name: string; mutates: boolean; description: string }[]).slice(0, 80))
-            process.stdout.write(`  ${t.mutates ? "w" : " "} ${t.name.padEnd(34)} ${t.description.slice(0, 90)}\n`);
-        for (const s of v.skipped) process.stdout.write(`\nskipped ${s.kind} (${s.source}): ${s.why}`);
-        for (const h of v.hints) process.stdout.write(`\nhint: ${h}`);
-        process.stdout.write("\n");
-        return;
-    }
-    if (cmd === "tools") return printJson(verdictReport(v, opts).tools);
-    // call
-    const [toolName, rawArgs] = rest.filter((a, i, all) => !a.startsWith("--") && !(i > 0 && all[i - 1].startsWith("--") && !all[i - 1].includes("=") && ["--base-url", "--surface", "--include", "--exclude"].includes(all[i - 1])));
-    if (!v.primary || !toolName) {
-        process.stderr.write(v.primary ? "Usage: repomcp call <target> <tool> ['{json args}']\n" : `repomcp: nothing to call. ${v.reason}\n`);
-        process.exitCode = 2;
-        return;
-    }
-    const ts = buildToolset(v.primary, { ...opts, allowWrite: true });
-    const tool = ts.all.find((t) => t.name === toolName);
-    if (!tool) {
-        process.stderr.write(`repomcp: no tool "${toolName}". Run: repomcp tools ${targetArg ?? "."}\n`);
-        process.exitCode = 2;
-        return;
-    }
-    if (tool.mutates && !opts.allowWrite) {
-        process.stderr.write(`repomcp: "${toolName}" changes state; pass --allow-write to run it.\n`);
-        process.exitCode = 3;
-        return;
-    }
-    const args = rawArgs ? (JSON.parse(rawArgs) as Record<string, unknown>) : {};
-    printJson(await ts.handlers[toolName](args));
-}
 
 function looksLikeRemoteTarget(arg: string): boolean {
     const trimmed = arg.trim();
@@ -170,7 +75,7 @@ function parseIntFlag(argv: string[], flag: string): number | undefined {
 
 export async function runCli(argv: string[]): Promise<void> {
     if (argv.length === 0 || argv[0] === "--help" || argv[0] === "-h" || argv[0] === "help") {
-        process.stderr.write(USAGE);
+        process.stdout.write(USAGE);
         return;
     }
 
@@ -181,6 +86,11 @@ export async function runCli(argv: string[]): Promise<void> {
             process.stderr.write(`repomcp: ${(e as Error).message}\n`);
             process.exitCode = 1;
         }
+        return;
+    }
+
+    if (!argv.includes("--mcp") && !argv.includes("--legacy") && argv[0] && !argv[0].startsWith("-") && !["wrap", "embed", "init"].includes(argv[0])) {
+        await runAgentCommand(["inspect", ...argv]);
         return;
     }
 
@@ -277,7 +187,7 @@ export async function runCli(argv: string[]): Promise<void> {
 
 const isMain =
     process.argv[1]?.includes("cli") || process.argv[1]?.endsWith("repomcp");
-if (isMain && process.argv.length > 2) {
+if (isMain) {
     const sub = process.argv.slice(2);
     if (sub[0] !== "test" && !reexecWithProxy(sub)) {
         void runCli(sub);

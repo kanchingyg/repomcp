@@ -88,6 +88,20 @@ export async function assertSafeFetchUrl(
   return url;
 }
 
+function githubToken(): string | undefined {
+  return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
+}
+
+/** Drop the cached copy of a remote target so the next resolve fetches it again. */
+export async function forgetRemoteTarget(input: string, cacheDir: string = defaultCacheDir()): Promise<void> {
+  const parsed = parseRemoteTarget(input);
+  if (parsed.kind === "github" && parsed.owner && parsed.repo) {
+    await rm(join(cacheDir, "github", `${parsed.owner}--${parsed.repo}`), { recursive: true, force: true });
+  } else if (parsed.kind === "openapi-url" && parsed.url) {
+    await rm(join(cacheDir, "openapi", cacheKey(parsed.url)), { recursive: true, force: true });
+  }
+}
+
 function defaultCacheDir(): string {
   return join(tmpdir(), "repomcp-remote-cache");
 }
@@ -266,6 +280,7 @@ function spawnAsync(
     const child = spawn(command, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
     let stdout = "";
     let stderr = "";
@@ -304,12 +319,13 @@ async function downloadToBuffer(
   ssrfOpts?: { allowGitHubHosts?: boolean },
 ): Promise<Buffer> {
   await assertSafeFetchUrl(url, ssrfOpts);
-  const response = await fetchImpl(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "repomcp-remote-target",
-    },
-  });
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "repomcp-remote-target",
+  };
+  const token = githubToken();
+  if (token && new URL(url).hostname === "api.github.com") headers.Authorization = `Bearer ${token}`;
+  const response = await fetchImpl(url, { headers });
   if (!response.ok) {
     throw new Error(`Download failed (${response.status}): ${url}`);
   }
@@ -433,7 +449,7 @@ async function resolveGitHub(
   mkdirSync(dirname(dest), { recursive: true });
 
   const cloneUrl = `https://github.com/${owner}/${repo}.git`;
-  if (gitAvailable()) {
+  if (gitAvailable() && !githubToken()) {
     const { code } = await spawnAsync("git", [
       "clone",
       "--depth",
