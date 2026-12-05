@@ -144,11 +144,10 @@ export type IntrospectFullResult = {
     >;
 };
 
-/** Executes `introspectRepoFull` to introspect repo full in `repomcp`. */
+/** Kept for bridge.ts re-exports: tools only, no handlers (the surface pipeline serves repos now). */
 export async function introspectRepoFull(
     repoRoot: string,
-    opts?: IntrospectFullOptions,
+    _opts?: IntrospectFullOptions,
 ): Promise<IntrospectFullResult> {
-    const { discoverRepoAdapters } = await import("./adapters/index.js");
-    return discoverRepoAdapters(repoRoot, opts);
+    return { tools: introspectRepo(repoRoot), handlers: {} };
 }

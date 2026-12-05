@@ -30,10 +30,9 @@ Choose     --surface openapi|cli|routes  --spec <file>  --path <subdir>  --base-
 Safety     writes are off unless --allow-write; --dry-run; --refresh re-fetches a remote target
 Env        REPOMCP_AUTH, REPOMCP_AUTH_<SCHEME>, REPOMCP_HEADERS='{"X-Key":"v"}', REPOMCP_BASE_URL, GITHUB_TOKEN
 Exit       0 ok | 1 error | 2 nothing to serve, not a fit, or no such tool | 3 write blocked
-Old all-in-one pipeline (embeddings, harness files): add --legacy.
 `;
 
-const NON_PASSTHROUGH = new Set(["--json", "--raw", "--for", "--name", "--write", "--force", "--max-chars", "--refresh", "--mcp", "--legacy"]);
+const NON_PASSTHROUGH = new Set(["--json", "--raw", "--for", "--name", "--write", "--force", "--max-chars", "--refresh", "--mcp"]);
 
 function passthrough(p: ParsedArgs): string[] {
   const out: string[] = [];

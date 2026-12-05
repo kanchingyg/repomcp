@@ -23,4 +23,3 @@ Turns a repo's machine interface (OpenAPI spec, CLI, HTTP routes) into tools. Ta
 - Monorepo with several specs: `inspect` prints `specs:`; choose with `--spec <file>` or `--path <dir>`. Several surfaces: `--surface openapi|cli|routes`.
 - Private repo or GitHub rate limit: set `GITHUB_TOKEN`, or clone and pass the path.
 - Unknown tool: exit 2 with close names. Exit 1 on errors or upstream HTTP failures.
-- Old pipeline (embeddings, harness files) only with `--legacy`.

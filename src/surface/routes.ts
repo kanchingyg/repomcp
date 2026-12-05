@@ -1,30 +1,16 @@
-import { discoverApiRoutes } from "../adapters/api-routes.js";
+import { scanRoutes, type FoundRoute } from "./route-scan.js";
 import type { JsonSchemaProperty, RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import { buildRequest, operationToolName, type OpenApiOperation } from "./openapi.js";
 import type { Surface } from "./types.js";
 
-const STATIC_DESC = /^\[static\] (?:Next\.js )?([A-Z]+) (\S+) \(([^)]+)\)/;
 const NOISE_FILE = /(^|\/)(\.?tmp|\.wrangler|tests?|__tests__|e2e|fixtures?|examples?|scripts?|mocks?)\//i;
 
-export type StaticRoute = { method: string; path: string; file: string };
+export type StaticRoute = FoundRoute;
 
-/** Routes found by scanning framework calls (Express/Hono/FastAPI/Next), minus test and generated code. */
+/** Routes found by scanning framework calls (Express/Hono/FastAPI/Flask/Next/Astro/SvelteKit), minus test and generated code. */
 export async function findStaticRoutes(root: string): Promise<StaticRoute[]> {
-  const d = await discoverApiRoutes(root);
-  const out: StaticRoute[] = [];
-  const seen = new Set<string>();
-  for (const t of d.tools) {
-    const m = STATIC_DESC.exec(t.description);
-    if (!m) continue;
-    const [, method, path, file] = m;
-    if (NOISE_FILE.test(file) || path === "*" || path.includes("*")) continue;
-    const key = `${method} ${path}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ method, path, file });
-  }
-  return out;
+  return scanRoutes(root).filter((r) => !NOISE_FILE.test(r.file) && !r.path.includes("*"));
 }
 
 function headersFromEnv(): Record<string, string> {

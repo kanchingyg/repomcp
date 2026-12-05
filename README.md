@@ -81,6 +81,5 @@ With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code"
 - Routes found by scanning code have no schemas; prefer a spec.
 - GUI apps and plain libraries are "not a fit". Libraries are not served yet.
 - Remote targets are cached in the OS temp dir; no OAuth flows; a spec URL must be public https.
-- `--legacy` (and `init`, `embed`, `wrap`) keep the old pipeline: all-adapter discovery, harness files, embedding normalizer and model adapters. Kept for now, not the focus.
 
 MIT.

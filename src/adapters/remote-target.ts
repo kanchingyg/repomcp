@@ -14,7 +14,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { emptyDiscovery, type AdapterDiscovery } from "./types.js";
 
 export type ParsedRemoteTarget = {
   kind: "github" | "openapi-url" | "local";
@@ -628,52 +627,4 @@ export async function resolveRemoteTarget(
       throw new Error(`Unhandled remote target kind: ${String(_exhaustive)}`);
     }
   }
-}
-
-export async function discoverFromRemote(
-  input: string,
-  opts?: RemoteResolveOptions,
-): Promise<{ root: string; kind: string }> {
-  const resolved = await resolveRemoteTarget(input, opts);
-  return { root: resolved.localPath, kind: resolved.kind };
-}
-
-/**
- * Remote materialization has no standalone MCP tools; other adapters run on `root`.
- */
-export function discoverRemoteTarget(_materializedRoot: string): AdapterDiscovery {
-  const markerPath = join(_materializedRoot, REMOTE_MARKER);
-  if (!existsSync(markerPath)) {
-    return emptyDiscovery();
-  }
-  let meta: Record<string, unknown> = {};
-  try {
-    meta = JSON.parse(readFileSync(markerPath, "utf8")) as Record<string, unknown>;
-  } catch {
-    return emptyDiscovery();
-  }
-  const toolName = "remote_target_info";
-  return {
-    tools: [
-      {
-        name: toolName,
-        description: "Metadata for a materialized remote target (github/openapi-url).",
-        inputSchema: {
-          type: "object",
-          properties: {},
-          additionalProperties: false,
-        },
-        mutates: false,
-        annotations: {
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-          openWorldHint: false,
-        },
-      },
-    ],
-    handlers: {
-      [toolName]: async () => meta,
-    },
-  };
 }
