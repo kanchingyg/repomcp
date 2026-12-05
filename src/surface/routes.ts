@@ -5,7 +5,7 @@ import { buildRequest, operationToolName, type OpenApiOperation } from "./openap
 import type { Surface } from "./types.js";
 
 const STATIC_DESC = /^\[static\] (?:Next\.js )?([A-Z]+) (\S+) \(([^)]+)\)/;
-const NOISE_FILE = /(^|\/)(\.wrangler|tests?|__tests__|e2e|fixtures?|examples?|scripts?|mocks?)\//i;
+const NOISE_FILE = /(^|\/)(\.?tmp|\.wrangler|tests?|__tests__|e2e|fixtures?|examples?|scripts?|mocks?)\//i;
 
 export type StaticRoute = { method: string; path: string; file: string };
 

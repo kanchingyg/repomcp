@@ -28,7 +28,7 @@ export type ParsedHelp = {
 };
 
 const MUTATE_RE =
-  /\b(write|delete|remove|rm\b|push|deploy|destroy|drop|insert|update|mutate|create|purge|truncate|kill|prune|uninstall|erase)\b/i;
+  /\b(write|delete|remove|rm\b|push|deploy|destroy|drop|insert|update|mutate|create|purge|truncate|kill|prune|uninstall|erase|login|logout|password|save|set|add|install|upload|send|publish|apply|rename|edit|init)\b/i;
 
 const DEFAULT_DEPTH = 2;
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -176,17 +176,32 @@ function parseDefaultFromText(text: string): string | undefined {
 
 // -s, --long VALUE  desc  |  --long=VALUE  desc  |  --long <v>  desc  |  --long int  desc  |  --long  desc
 const FLAG_LINE_RE =
-  /^\s*(?:(-[A-Za-z])(?:\s*,\s*|\s+))?(--(?:\[no-\])?\w[\w-]*)(?:[=\s]\s*(<[^>]+>|\[[^\]]+\]|[A-Z][A-Z0-9_]*(?:\.\.\.)?|(?:string|strings|int|uint|float|number|duration|file|path|list)))?(?:\s+|$)(.*)$/;
+  /^\s*(?:(-[A-Za-z])(?:\s*,\s*|\s+))?(--(?:\[no-\])?\w[\w-]*)(?:\s+(-[A-Za-z])(?=\s))?(?:[=\s]\s*(<[^>]+>|\[[^\]]+\]|[A-Z][A-Z0-9_]*(?:\.\.\.)?|(?:string|strings|int|uint|float|number|duration|file|path|list|text|integer|boolean|bool|choice)))?(?:\s+|$)(.*)$/;
 
 const USAGE_POSITIONAL_RE = /<?([\w.-]+)>?|\[([\w.-]+)\]/g;
 
+/** Rich/typer help draws boxes: turn `╭─ Options ─╮` into `Options:` and drop the `│` borders. */
+export function unbox(help: string): string {
+  return help
+    .split(/\r?\n/)
+    .map((l) => {
+      const top = /^\s*[╭┌]─+\s*(.*?)\s*─*[╮┐]\s*$/.exec(l);
+      if (top) return `\n${top[1]}:`;
+      if (/^\s*[╰└]─+[╯┘]\s*$/.test(l)) return "";
+      const row = /^\s*[│┃]\s?(.*?)\s*[│┃]?\s*$/.exec(l);
+      return row ? `  ${row[1]}` : l;
+    })
+    .join("\n");
+}
+
 export function parseHelpText(help: string): ParsedHelp {
-  const lines = help.split(/\r?\n/);
+  const lines = unbox(help).split(/\r?\n/);
   const subcommands: string[] = [];
   const flags: ParsedCliFlag[] = [];
   const positionals: ParsedCliFlag[] = [];
   let summary: string | undefined;
   let inCommands = false;
+  let cmdIndent = -1;
   const seenSub = new Set<string>();
   const seenFlag = new Set<string>();
 
@@ -201,6 +216,7 @@ export function parseHelpText(help: string): ParsedHelp {
 
     if (!/^\s/.test(line) && /^[\w ]*commands?:?$/i.test(trimmed) || /^available commands/i.test(trimmed)) {
       inCommands = true;
+      cmdIndent = -1;
       continue;
     }
     if (inCommands) {
@@ -208,7 +224,8 @@ export function parseHelpText(help: string): ParsedHelp {
         inCommands = false;
       } else {
         const cmdMatch = line.match(/^\s{2,}([\w:@.-]+)\s{2,}/) ?? line.match(/^\s{2,}([\w:@.-]+)\s+/);
-        if (cmdMatch) {
+        if (cmdMatch && (cmdIndent < 0 || line.search(/\S/) === cmdIndent)) {
+          if (cmdIndent < 0) cmdIndent = line.search(/\S/);
           const name = cmdMatch[1].replace(/[:,]+$/, "");
           if (name && !seenSub.has(name) && !/^-/.test(name)) {
             seenSub.add(name);
@@ -221,10 +238,10 @@ export function parseHelpText(help: string): ParsedHelp {
 
     const flagMatch = FLAG_LINE_RE.exec(line);
     if (flagMatch) {
-      const short = flagMatch[1]?.slice(1);
+      const short = (flagMatch[1] ?? flagMatch[3])?.slice(1);
       let longRaw = flagMatch[2];
-      const valueKind = flagMatch[3];
-      let rest = (flagMatch[4] ?? "").trim();
+      const valueKind = /^<?bool(ean)?>?$/i.test(flagMatch[4] ?? "") ? undefined : flagMatch[4];
+      let rest = (flagMatch[5] ?? "").trim();
       const nextLine = lines[i + 1] ?? "";
       if (!rest && nextLine.trim() && !/^\s*-/.test(nextLine) && nextLine.search(/\S/) > line.search(/\S/)) rest = nextLine.trim();
       const negatable = longRaw.includes("[no-]");

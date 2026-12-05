@@ -525,7 +525,21 @@ const STATIC_ROUTE_RE =
 const FASTAPI_ROUTE_RE =
   /@(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*['"]([^'"]+)['"]/gim;
 
-function scanSourceRoutes(text: string, fileLabel: string): RouteSpec[] {
+const ROUTER_LIB = /\b(express|hono|fastify|koa|koa-router|itty-router|elysia|flask|fastapi|starlette|aiohttp|sanic|bottle)\b/i;
+const ANY_RECEIVER_RE = /(?:^|[^\w.@])\w+\.(get|post|put|patch|delete)\s*\(\s*['"`](\/[^'"`\s]*)['"`]/gm;
+const DECORATOR_RE = /@\w+\.(get|post|put|patch|delete)\s*\(\s*['"](\/[^'"]*)['"]/gm;
+const FLASK_RE = /@\w+\.route\s*\(\s*['"](\/[^'"]*)['"](?:\s*,\s*methods\s*=\s*[\[(]([^\])]*)[\])])?/gm;
+
+/** Sample code in comments and docstrings is not a route. */
+function stripComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/("""|''')[\s\S]*?\1/g, " ").replace(/^\s*(\/\/|#).*$/gm, "");
+}
+
+function scanSourceRoutes(rawText: string, fileLabel: string): RouteSpec[] {
+  const text = stripComments(rawText);
+  const prefixes = [...text.matchAll(/APIRouter\([^)]*?prefix\s*=\s*['"]([^'"]+)['"]/g)].map((x) => x[1]);
+  // shortcut: one APIRouter prefix per file applies to its decorators; upgrade for include_router(prefix=) across files
+  const decoPrefix = prefixes.length === 1 ? prefixes[0].replace(/\/$/, "") : "";
   const specs: RouteSpec[] = [];
   const seen = new Set<string>();
 
@@ -558,12 +572,24 @@ function scanSourceRoutes(text: string, fileLabel: string): RouteSpec[] {
   STATIC_ROUTE_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = STATIC_ROUTE_RE.exec(text)) !== null) {
-    apply(m[1], m[2]);
+    apply(m[1], (m[0].startsWith("@") ? decoPrefix : "") + m[2]);
   }
 
   FASTAPI_ROUTE_RE.lastIndex = 0;
   while ((m = FASTAPI_ROUTE_RE.exec(text)) !== null) {
-    apply(m[1], m[2]);
+    apply(m[1], decoPrefix + m[2]);
+  }
+
+  if (ROUTER_LIB.test(text)) {
+    ANY_RECEIVER_RE.lastIndex = 0;
+    while ((m = ANY_RECEIVER_RE.exec(text)) !== null) apply(m[1], m[2]);
+    DECORATOR_RE.lastIndex = 0;
+    while ((m = DECORATOR_RE.exec(text)) !== null) apply(m[1], decoPrefix + m[2]);
+    FLASK_RE.lastIndex = 0;
+    while ((m = FLASK_RE.exec(text)) !== null) {
+      const methods = m[2] ? [...m[2].matchAll(/['"](\w+)['"]/g)].map((x) => x[1]) : ["GET"];
+      for (const method of methods) apply(method, m[1]);
+    }
   }
 
   return specs;
@@ -583,6 +609,15 @@ function nextRoutePathFromFile(repoRoot: string, absPath: string): string | null
       : seg,
   );
   return `/api/${parts.join("/")}`;
+}
+
+/** Astro `src/pages/api/x.ts` and SvelteKit `src/routes/x/+server.ts` file routes. */
+function fileRoutePath(rel: string): string | null {
+  const astro = /(?:^|\/)src\/pages\/(api\/.+?)\.(?:ts|js|mts)$/.exec(rel);
+  const kit = /(?:^|\/)src\/routes\/(.*?)\/?\+server\.(?:ts|js)$/.exec(rel);
+  const raw = astro ? astro[1].replace(/\/index$/, "") : kit ? kit[1] : null;
+  if (raw === null) return null;
+  return `/${raw.replace(/\[\.\.\.(\w+)\]/g, "{$1}").replace(/\[(\w+)\]/g, "{$1}")}`.replace(/\/$/, "") || "/";
 }
 
 function discoverStaticRoutes(repoRoot: string): RouteSpec[] {
@@ -621,6 +656,23 @@ function discoverStaticRoutes(repoRoot: string): RouteSpec[] {
             destructive,
           });
         }
+      }
+    }
+
+    const filePath = fileRoutePath(label);
+    if (filePath) {
+      for (const em of text.matchAll(/export\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|PATCH|DELETE)\b/g)) {
+        const { mutates, destructive } = methodFlags(em[1]);
+        registerRoute(specs, seen, {
+          name: toolNameFromHttp(em[1], filePath, "file"),
+          method: em[1],
+          path: filePath,
+          source: "static",
+          description: `[static] ${em[1]} ${filePath} (${label})`,
+          inputSchema: schemaWithPathParams(filePath, undefined, mutates),
+          mutates,
+          destructive,
+        });
       }
     }
 

@@ -21,10 +21,11 @@ const UI_EXT = /\.(tsx|jsx|vue|svelte|astro)$/i;
 const UI_DEPS = ["react", "react-dom", "vue", "svelte", "@sveltejs/kit", "astro", "next", "nuxt", "solid-js", "@angular/core", "expo", "react-native", "electron", "@tauri-apps/api", "preact"];
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "target", ".wrangler", "vendor", "coverage"]);
 
-type Signals = { uiFiles: number; uiDeps: string[]; libEntry?: string };
+type Signals = { uiFiles: number; uiDeps: string[]; libEntry?: string; uiTop: Set<string> };
 
 function scanSignals(root: string): Signals {
   let uiFiles = 0;
+  const uiTop = new Set<string>();
   let seen = 0;
   const stack = [root];
   while (stack.length && seen < 8000) {
@@ -41,7 +42,10 @@ function scanSignals(root: string): Signals {
       seen++;
       try {
         if (statSync(abs).isDirectory()) stack.push(abs);
-        else if (UI_EXT.test(e)) uiFiles++;
+        else if (UI_EXT.test(e)) {
+          uiFiles++;
+          uiTop.add(relative(root, abs).split(/[\\/]/)[0]);
+        }
       } catch {
         /* skip */
       }
@@ -62,7 +66,7 @@ function scanSignals(root: string): Signals {
   }
   if (!libEntry && existsSync(join(root, "pyproject.toml"))) libEntry = "pyproject.toml";
   if (!libEntry && existsSync(join(root, "Cargo.toml")) && existsSync(join(root, "src", "lib.rs"))) libEntry = "Cargo.toml";
-  return { uiFiles, uiDeps, libEntry };
+  return { uiFiles, uiDeps, libEntry, uiTop };
 }
 
 /**
@@ -75,7 +79,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   const skipped: Verdict["skipped"] = [];
   const hints: string[] = [];
   const signals = scanSignals(root);
-  const isApp = signals.uiFiles >= 15 || (signals.uiDeps.length > 0 && signals.uiFiles >= 5);
+  let isApp = signals.uiFiles >= 15 || (signals.uiDeps.length > 0 && signals.uiFiles >= 5);
 
   const [spec, ...otherSpecs] = loadSpecs(root).filter((s) => s.operations.length);
   if (spec) surfaces.push(openApiSurface(spec, root, { baseUrl: opts.baseUrl, specUrl: opts.specUrl, fetchImpl: opts.fetchImpl }));
@@ -90,13 +94,12 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     surfaces.push(await cliSurface(cli, root));
   }
 
-  const wantRoutes = opts.surface === "routes" || (!surfaces.some((s) => s.kind === "openapi") && !isApp);
-  if (wantRoutes) {
-    const routes = await findStaticRoutes(root);
-    if (routes.length) surfaces.push(routesSurface(routes, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }));
-  } else if (isApp && !spec) {
-    const routes = await findStaticRoutes(root);
-    if (routes.length) skipped.push({ kind: "routes", source: `${routes.length} routes`, why: "backend for the app's own screens, not a public interface (force with --surface routes)" });
+  if (!surfaces.some((s) => s.kind === "openapi")) {
+    const routes = opts.surface === "routes" || isApp || !surfaces.length ? await findStaticRoutes(root) : [];
+    // A backend that lives apart from the UI code is an API in its own right, not the UI's plumbing.
+    if (isApp && routes.length >= 3 && routes.every((r) => !signals.uiTop.has(r.file.split("/")[0]))) isApp = false;
+    if (routes.length && (opts.surface === "routes" || !isApp)) surfaces.push(routesSurface(routes, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }));
+    else if (routes.length) skipped.push({ kind: "routes", source: `${routes.length} routes`, why: "backend for the app's own screens, not a public interface (force with --surface routes)" });
   }
 
   surfaces.forEach(refineSurface);

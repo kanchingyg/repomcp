@@ -3,7 +3,7 @@ import type { Surface } from "./types.js";
 
 const PLUMBING_PATH = /\((?:GET|HEAD) \/(?:openapi|swagger|api-docs|redoc|docs|favicon\.ico)(?:\.json|\.ya?ml)?[,)]/i;
 const PLUMBING_NAME = /(^|_)(help|completion|completions|man|mangen|__complete)$/;
-const NOISE_FLAGS = new Set(["help", "version", "h", "v", "flag_h", "flag_v"]);
+const NOISE_FLAGS = new Set(["help", "version", "h", "v", "flag_h", "flag_v", "install_completion", "show_completion"]);
 const DESTRUCTIVE = /(^|_)(delete|remove|rm|destroy|drop|purge|truncate|kill|prune|uninstall|erase|reset|clean)(_|$)/;
 const FACTS = /\s*(\((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) [^()]*\)|\(route found in [^()]*\))\s*$/;
 const MAX_SENTENCE = 200;
@@ -54,7 +54,7 @@ export function refineTools(tools: RepomcpTool[]): { tools: RepomcpTool[]; dropp
       dropped.push({ name: t.name, why: "describes the API/CLI itself, not an operation" });
       continue;
     }
-    const call = FACTS.exec(t.description.replace(/\s+/g, " "))?.[1]?.replace(/,.*\)$/, ")");
+    const call = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/[^\s,)]*/.exec(t.description)?.[0];
     if (call && calls.has(call)) {
       dropped.push({ name: t.name, why: `duplicate of ${call}` });
       continue;
