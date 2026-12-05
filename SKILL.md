@@ -1,10 +1,26 @@
 ---
 name: repomcp
-description: Turn any repo into MCP tools with multi-harness configs and model bridges.
+description: Use any GitHub repo, local repo or OpenAPI spec URL as tools. Run repomcp to check whether a repo has an API/CLI/spec, list its tools, call them, or add them to your MCP config. Use when asked to "use this repo's API", "turn this repo into MCP", or to try an API from a repo.
 ---
 
 # repomcp
 
-Use `npx @kanchingyg/repomcp init` to generate orchestrator-specific MCP and skill files, then run `npx @kanchingyg/repomcp --mcp` for the stdio server.
+Turns a repo's machine interface (OpenAPI spec, CLI, HTTP routes) into tools. Target = local path, `github:owner/repo`, or https URL of an OpenAPI spec.
 
-For Kilo Code / Roo Code indexing issues (batch limits, dimensions, base64), run `npx @kanchingyg/repomcp embed --port 11435` and point the indexer at `http://127.0.0.1:11435/v1`.
+## Steps
+
+1. `npx -y @kanchingyg/repomcp inspect <target>`
+   Exit 0 = servable. Exit 2 = not a fit (GUI app, library, empty); read the "would fit" line and stop, do not force it.
+2. `npx -y @kanchingyg/repomcp tools <target>` lists `r|w name(args)  summary`. `describe <target> <tool>` shows arguments.
+3. Try a read tool without installing anything: `npx -y @kanchingyg/repomcp call <target> <tool> '{"arg":"v"}'`.
+4. To keep the tools for the session: `npx -y @kanchingyg/repomcp add <target> --for claude` and run the printed command, or `--write` to merge into the project's MCP config. Restart the agent to load it.
+
+## Rules
+
+- Writes (`w` tools) are blocked (exit 3) until the user agrees and you pass `--allow-write`. Never add it on your own.
+- Credentials come from env: `REPOMCP_AUTH` or `REPOMCP_AUTH_<SCHEME>`. 401/403 prints a hint. Never put secrets in config files or commands; ask the user to export them.
+- Output is summarized (long arrays cut). Use `--raw` for the full body, `--json` for the envelope.
+- Monorepo with several specs: `inspect` prints `specs:`; choose with `--spec <file>` or `--path <dir>`. Several surfaces: `--surface openapi|cli|routes`.
+- Private repo or GitHub rate limit: set `GITHUB_TOKEN`, or clone and pass the path.
+- Unknown tool: exit 2 with close names. Exit 1 on errors or upstream HTTP failures.
+- Old pipeline (embeddings, harness files) only with `--legacy`.

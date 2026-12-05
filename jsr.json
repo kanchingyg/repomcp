@@ -1,7 +1,7 @@
 {
   "name": "@kanchingyg/repomcp",
   "version": "0.1.1",
-  "description": "Universal repo-to-MCP bridge with multi-harness configs and model/checkpoint adapters",
+  "description": "Turn any repo's API, OpenAPI spec or CLI into MCP tools for AI agents. Inspect, call, or serve a GitHub repo as tools.",
   "license": "MIT",
   "exports": {
     ".": "./src/bridge.ts",

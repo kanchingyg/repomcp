@@ -1,144 +1,86 @@
 # repomcp
 
-[![ci](https://github.com/kanchingyg/repomcp/actions/workflows/ci.yml/badge.svg)](https://github.com/kanchingyg/repomcp/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/%40kanchingyg%2Frepomcp/latest?label=npm)](https://www.npmjs.com/package/@kanchingyg/repomcp)
-[![JSR](https://jsr.io/badges/@kanchingyg/repomcp)](https://jsr.io/@kanchingyg/repomcp)
-[![JSR Score](https://jsr.io/badges/@kanchingyg/repomcp/score)](https://jsr.io/@kanchingyg/repomcp/score)
-[![Runtime](https://img.shields.io/badge/runtime-Node_%7C_Bun_%7C_Deno-f9f1e1)](https://github.com/kanchingyg/repomcp)
-[![license](https://img.shields.io/github/license/kanchingyg/repomcp)](https://github.com/kanchingyg/repomcp/blob/HEAD/LICENSE)
+Point it at a repo. It finds the repo's machine interface (OpenAPI spec, CLI, HTTP routes) and turns it into tools for an AI agent. Tools are generated per repo, never a fixed kit.
 
-Universal repo-to-MCP bridge: introspect a repository, expose guarded MCP tools over stdio, generate multi-harness configs (Pi, OMP, Hermes, cc-switch, Claude Code, Kilo Code, Roo Code, Cursor, Cline, OpenCode), normalize embeddings for code indexers, and adapt tool-calling for Chinese providers and raw local checkpoints.
-
-## Install
-
-[Bun](https://bun.sh) / [npm](https://www.npmjs.com/package/@kanchingyg/repomcp):
-
-```bash
-bunx @kanchingyg/repomcp init --target all
-npx @kanchingyg/repomcp init --target all
-
-# or install in your project / globally
-bun add -d @kanchingyg/repomcp
-npm i -D @kanchingyg/repomcp
-```
-
-[JSR](https://jsr.io/@kanchingyg/repomcp):
-
-```bash
-bunx jsr add @kanchingyg/repomcp
-npx jsr add @kanchingyg/repomcp
-```
+Made for agents (Claude Code, Cursor, Codex) on cloud boxes first, humans second. If a repo has no machine interface (a GUI app, a plain library), repomcp says so and exits 2.
 
 ## Quick start
 
 ```bash
-bunx @kanchingyg/repomcp init --target all
-npx @kanchingyg/repomcp --mcp
-npx @kanchingyg/repomcp embed --port 11435
+npx @kanchingyg/repomcp github:swagger-api/swagger-petstore          # 1. is it a fit? what tools?
+npx @kanchingyg/repomcp call github:swagger-api/swagger-petstore find_pets_by_status '{"status":"sold"}'   # 2. try one
+npx @kanchingyg/repomcp add github:swagger-api/swagger-petstore --write   # 3. add it to this project's .mcp.json
 ```
 
-## Architecture
+`<target>` is a local path, `github:owner/repo` (or `owner/repo`), or an https URL to an OpenAPI spec.
 
-```text
-+--------+    +-------------+    +------------------+
-|  repo  |--->| introspect  |--->| MCP tools (stdio)|
-+--------+    +-------------+    +------------------+
-     |                |                    |
-     v                v                    v
-+--------+    +-------------+    +------------------+
-| harness|    | dirty-parser|    | embed normalizer |
-| configs|    | checkpoints |    | (Kilo/Roo dims)  |
-+--------+    +-------------+    +------------------+
-     |                |                    |
-     v                v                    v
- Pi OMP Hermes   Chinese providers    LanceDB/Qdrant
- Cursor Kilo     raw checkpoint EOS
+## Commands
+
+```
+repomcp inspect <target>                  verdict: fit, surface, tool count, auth, hints
+repomcp tools <target>                    one line per tool:  r|w name(args)  summary
+repomcp describe <target> <tool>          arguments of one tool
+repomcp call <target> <tool> ['{json}']   run a tool
+repomcp add <target> [--for claude|cursor|vscode|codex|json|all] [--write]
+repomcp serve <target>                    stdio MCP server (same as: repomcp <target> --mcp)
 ```
 
-## Flags
+Output is terse text meant for an LLM. Long arrays and strings are cut and say how much. `--json` gives the full JSON, `--raw` (call) the untouched response body. With --json or --raw, output over 200000 chars goes to a temp file (`--max-chars N`, 0 = no limit).
 
-| Flag | Purpose |
-| --- | --- |
-| `--mcp` | Run stdio MCP server (stdout JSON-RPC guard enabled) for the current directory, or for the directory passed as the first argument |
-| `--allow-write` | Enable mutating and exec tools (read-only by default) |
-| `--dry-run` | Simulate mutating calls without side effects |
-| `--tools curated\|all` | `curated` (default) lists a small ranked set; `all` lists every generated tool |
-| `--max-tools N` | Cap on the curated default list (default 32, built-in tools always included) |
-| `--base-url URL` | Send discovered API routes to this server. Without it API tools only return the request they would make |
-
-## How tools are curated
-
-Pointing repomcp at a large repo can generate thousands of tools (exported functions, API routes, scripts). Listing them all makes agents slower and less accurate, so repomcp classifies and ranks every tool (`src/curate.ts`) and lists only a small default set.
-
-- **Capability class**: each tool is `read`, `search`, `navigate`, `mutate`, `exec`, `secret` (auth, session, OTP, token plumbing) or `internal` (test, e2e, scripts, generated output, `assert_`/`hash_` style helpers, duplicates, wildcard routes).
-- **Strict by HTTP method**: `GET`/`HEAD`/`OPTIONS` routes are reads. `POST`, `PUT`, `PATCH` and `DELETE` routes are always `mutate`, whatever their name says. Delete routes are discovered like any other mutating route (they are not skipped); they are only callable with `--allow-write`.
-- **Write gating**: `mutate`, `exec` and `secret` tools are not listed and cannot be called unless `--allow-write` is set, and `--dry-run` still blocks them.
-- **Noise** is ranked last and left out of `search_tools` unless `include_noise` is set. Every tool stays reachable by exact name through `call_tool`.
-- **Limits of the curation**: the rules are heuristics over names, paths and HTTP methods. Generated code tools, npm script tools and API tools (without `--base-url`) only return an execution or request plan; they do not run the function. Use `run_script`, `read_file` and `search_code` for real work.
-
-The default list is the generic tools below, the documentation and data tools when the repo has them, and the top-ranked API routes, exported functions and README commands. On a 1,000+ tool monorepo the default list is around 30 tools. Use `search_tools` to find the rest.
-
-## Programmatic API
-
-The package exports the runtime from `repomcp`, `repomcp/bridge`, and `repomcp/runtime` (also available on JSR as `@kanchingyg/repomcp`): MCP server, harness generators, provider/checkpoint helpers, dirty tool-call parser, and embedding normalizer.
-
-## MCP Tools Reference
-
-Always available on any repo:
-
-| Tool | Mutates | Description |
-| --- | --- | --- |
-| `repo_status` | `false` | Git branch and changes, last commit, language breakdown, package manager, runnable scripts, tool counts. |
-| `list_tree` | `false` | List files and directories under a repo-relative path (depth and entry caps; skips `node_modules`, `.git`, build output). |
-| `read_file` | `false` | Read a text file inside the repo. Size-capped, line ranges supported, refuses secret files (`.env`, keys) and binaries. |
-| `search_code` | `false` | Literal or regex search over repo text files with `file:line` results and a match cap. |
-| `run_script` | `true` | Run a `package.json` script, Makefile target or cargo `build`/`check`/`test`/`clippy`/`run`. Requires `--allow-write`; only names that exist in the chosen directory are accepted; `cwd` is contained to the repo. |
-| `search_tools` | `false` | Find tools by keyword across the whole catalog, including ones not listed by default. |
-| `describe_tool` | `false` | Schema, capability class and write gating of one tool. |
-| `call_tool` | depends | Call any tool by name. The target tool's own gating, `--dry-run` and the loop breaker apply. |
-
-Discovered per repo (listed only when they rank highly, always reachable through `call_tool`): `api_*` routes, `code_*` exported functions, `npm_script_*`/`make_*`/`just_*` scripts, `search_repo_docs`/`list_repo_symbols`/`read_symbol_source`, `db_schema`/`data_sample`/`csv_filter`, and `readme_*` tools.
-
-### README-derived tools
-
-repomcp parses `README.md` (and top-level `docs/*.md` guides such as getting-started or usage) for fenced shell blocks and inline commands, and surfaces each as a `readme_*` tool whose description carries the nearest comment or heading and the source line. Only provably read-only commands (`--help`, `--version`, `git status`, `ls`, ...) are non-mutating; everything else is `exec` and needs `--allow-write`. Commands that need a shell (pipes, `&&`, env prefixes) or placeholders such as `<name>` are never executed: calling them just echoes the documented command. Commands that duplicate a discovered package script are skipped.
-
-## Editor and Agent Integration
-
-### Cursor (`.cursor/mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "repomcp": {
-      "command": "npx",
-      "args": ["-y", "@kanchingyg/repomcp", "--mcp"]
-    }
-  }
-}
+```
+$ repomcp tools github:swagger-api/swagger-petstore
+w add_pet(body)  Add a new pet to the store (POST /pet, needs auth)
+r find_pets_by_status(status)  Finds Pets by status (GET /pet/findByStatus, needs auth)
+r get_pet_by_id(petId)  Find pet by ID (GET /pet/{petId}, needs auth)
+...
+$ repomcp describe github:swagger-api/swagger-petstore find_pets_by_status
+r find_pets_by_status(status)
+Finds Pets by status (GET /pet/findByStatus, needs auth)
+args:
+  status: string - Status values that need to be considered for filter
 ```
 
-### Claude Code CLI
+## Add to an agent
+
+`repomcp add <target>` prints the config for your harness; `--write` merges it into the project file (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`). For Codex it prints `codex mcp add ...` and a `config.toml` block.
 
 ```bash
-claude mcp add repomcp -- npx -y @kanchingyg/repomcp --mcp
+claude mcp add petstore -- npx -y @kanchingyg/repomcp serve github:swagger-api/swagger-petstore
 ```
 
-### Programmatic Usage (JSR / TypeScript)
+Secrets are never written. Config files get placeholders such as `${REPOMCP_AUTH}`; export the value in the shell that starts the agent. The server tells the agent what the tools are for (MCP `instructions`), hides state-changing tools until you pass `--allow-write`, and with more than 60 tools lists a few plus `search_tools`, `describe_tool`, `call_tool`. Logs go to stderr only.
 
-```ts
-import * as bridge from "jsr:@kanchingyg/repomcp/bridge";
-```
+## Choosing and safety flags
 
-## Runtime Safety and Guardrails
+| Flag | Meaning |
+|---|---|
+| `--surface openapi\|cli\|routes` | force which interface to serve (default: spec, then CLI, then scanned routes) |
+| `--spec <file>` | serve one spec file of a monorepo (`inspect` lists `specFiles`) |
+| `--path <subdir>` | look in a subdirectory only |
+| `--base-url <url>` | API server when the spec has none (or `REPOMCP_BASE_URL`) |
+| `--include` / `--exclude 'glob,glob'` | filter tools by name |
+| `--allow-write` / `--dry-run` | expose state-changing tools / do not execute them |
+| `--install` | install a declared CLI that is not on PATH (uv, npm, cargo, go) |
+| `--refresh` | re-fetch a cached remote target |
 
-- **Stdio frame isolation**: When `--mcp` is active, `hijackStdoutForMcp()` redirects accidental `console.log` calls to `stderr` so JSON-RPC 2.0 frames on `stdout` never corrupt.
-- **Read-only by default**: Mutating tools (`mutates: true`) are blocked in `--dry-run` mode and require explicit `--allow-write` authorization. `call_tool` cannot bypass this.
-- **Contained file access**: `list_tree`, `read_file`, `search_code` and `run_script` resolve paths under the repo root (symlinks included) and refuse anything that escapes it. Secret-looking files are never read or searched.
-- **Loop breaker**: Repeated identical `(toolName, args)` invocations are hashed with SHA-256 and halted after 3 consecutive repeats to prevent runaway agent loops.
-- **Context budget truncation**: Tool outputs are middle-truncated (`60%` head / `40%` tail) scaled to the probed local model `n_ctx` (Ollama `/api/show`, llama.cpp `/props`, vLLM `/v1/models`).
-- **Secret redaction and path normalization**: AWS keys (`AKIA*`, `ASIA*`), bearer tokens, and `sk-*` keys are scrubbed before returning tool output, and Windows drive paths (`C:\...`) translate cleanly to `/mnt/c/...` when WSL mode is enabled.
+Auth: `REPOMCP_AUTH` (or `REPOMCP_AUTH_<SCHEME>`), extra headers `REPOMCP_HEADERS='{"X-Key":"v"}'`. Private or rate-limited GitHub: set `GITHUB_TOKEN`.
 
-## License
+## Exit codes
 
-[MIT](./LICENSE)
+| Code | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | error (bad target, network, GitHub not found or rate limited, HTML instead of a spec, bad arguments, upstream error such as HTTP 4xx/5xx) |
+| 2 | nothing to serve: not a fit, empty repo, or no such tool (suggestions printed) |
+| 3 | tool changes state and `--allow-write` was not passed |
+
+With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code","message","hint","exit"}}`.
+
+## Limits
+
+- Routes found by scanning code have no schemas; prefer a spec.
+- GUI apps and plain libraries are "not a fit". Libraries are not served yet.
+- Remote targets are cached in the OS temp dir; no OAuth flows; a spec URL must be public https.
+- `--legacy` (and `init`, `embed`, `wrap`) keep the old pipeline: all-adapter discovery, harness files, embedding normalizer and model adapters. Kept for now, not the focus.
+
+MIT.

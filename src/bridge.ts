@@ -295,7 +295,7 @@ export function startMcpServer(opts: McpDispatchOptions = {}): void {
             catch {
                 continue;
             }
-            dispatchMcpMessage(msg, { repoRoot, tools, listedTools: opts.listedTools, handlers, pathToWsl: toWsl, nCtx: opts.nCtx });
+            dispatchMcpMessage(msg, { repoRoot, tools, listedTools: opts.listedTools, handlers, pathToWsl: toWsl, nCtx: opts.nCtx, serverName: opts.serverName, instructions: opts.instructions });
         }
     });
 }

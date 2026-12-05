@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kanchingyg/repomcp",
-  "description": "Universal repo-to-MCP bridge with multi-harness configs and model/checkpoint adapters",
+  "description": "Turn any repo's API, OpenAPI spec or CLI into MCP tools for AI agents. Inspect, call, or serve a GitHub repo as tools.",
   "repository": {
     "url": "https://github.com/kanchingyg/repomcp",
     "source": "github"

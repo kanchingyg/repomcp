@@ -6,7 +6,7 @@ import { detectRepo } from "../surface/detect.js";
 import { findSpecFiles } from "../surface/openapi.js";
 import { buildToolset, serve, verdictReport, type ServeOptions } from "../surface/serve.js";
 import type { SurfaceKind, Verdict } from "../surface/types.js";
-import { HARNESSES, planAdd, snippet, writeConfig, type Harness } from "./add.js";
+import { HARNESSES, nameFromTarget, planAdd, snippet, writeConfig, type Harness } from "./add.js";
 import { flagBool, flagList, flagStr, parseArgs, type ParsedArgs } from "./args.js";
 import { classifyError, EXIT, emitError, JourneyError, suggestNames } from "./errors.js";
 import { describeTool, summarize, toolLine } from "./format.js";
@@ -137,7 +137,7 @@ async function dispatch(cmd: string, targetArg: string | undefined, rest: string
   if (cmd === "serve") {
     const target = await resolveTarget(targetArg, { refresh: flagBool(p, "--refresh"), path: flagStr(p, "--path"), spec: flagStr(p, "--spec") });
     const opts = { ...serveOptions(p), specUrl: target.specUrl };
-    const v = await serve(target.root, { ...opts, name: undefined });
+    const v = await serve(target.root, { ...opts, name: nameFromTarget(target.canonical) });
     if (!v.primary || v.primary.tools.length === 0) throw new JourneyError(`Nothing to serve. ${v.reason}`, "not_fit", EXIT.notFit, [...v.hints, ...whatWouldFit(v)].join(" "));
     return;
   }

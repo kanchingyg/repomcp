@@ -100,3 +100,16 @@ describe("targets and report", () => {
     expect((r2.whatWouldFit as string[]).length).toBeGreaterThan(0);
   });
 });
+
+describe("serve", () => {
+  it("prepares a transport-free toolset with instructions that name hidden write tools", async () => {
+    const dir = tmp();
+    const op = (id: string, m: string) => ({ [m]: { operationId: id, responses: { 200: { description: "ok" } } } });
+    writeFileSync(join(dir, "openapi.json"), JSON.stringify({ openapi: "3.0.0", info: { title: "Pets", version: "1" }, servers: [{ url: "https://x.test" }], paths: { "/p": { ...op("list", "get"), ...op("add", "post") } } }));
+    const { prepare } = await import("../src/surface/serve.js");
+    const { toolset, instructions } = await prepare(dir, {});
+    expect(toolset?.all.map((t) => t.name)).toEqual(["list"]);
+    expect(instructions).toContain("1 state-changing tools are hidden");
+    expect(instructions).toContain("Pets");
+  });
+});

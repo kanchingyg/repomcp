@@ -32,7 +32,7 @@ export function buildToolset(surface: Surface, opts: ServeOptions = {}): { all: 
     const required = t.inputSchema.required ?? [];
     handlers[t.name] = (args) => {
       const missing = required.filter((k) => args[k] === undefined);
-      if (missing.length) throw new Error(`${t.name}: missing required argument(s): ${missing.join(", ")}. Run describe_tool or: repomcp describe <target> ${t.name}`);
+      if (missing.length) throw new Error(`${t.name}: missing required argument(s): ${missing.join(", ")}. See the tool's inputSchema.`);
       return h(args);
     };
   }
