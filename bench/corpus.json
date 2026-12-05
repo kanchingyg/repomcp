@@ -1553,7 +1553,8 @@
       0
     ],
     "niche": true,
-    "label": "README: a hardware-board list project with a helper script, not a documented command"
+    "label": "README: a hardware-board list project with a helper script, not a documented command",
+    "seen": true
   },
   {
     "name": "outbound-link-checker",
@@ -1575,7 +1576,8 @@
       "expect": "\\S"
     },
     "niche": true,
-    "label": "README: one Go CLI with flags (-domain, -starting-url)"
+    "label": "README: one Go CLI with flags (-domain, -starting-url)",
+    "seen": true
   },
   {
     "name": "ida-reach",
@@ -1588,7 +1590,8 @@
       0
     ],
     "niche": true,
-    "label": "README: IDA Pro/Windows analysis scripts, need a licensed IDA host"
+    "label": "README: IDA Pro/Windows analysis scripts, need a licensed IDA host",
+    "seen": true
   },
   {
     "name": "rollbar-deploy-action",
@@ -1601,7 +1604,8 @@
       0
     ],
     "niche": true,
-    "label": "README: a GitHub Action (runs inside CI with a token), not a tool"
+    "label": "README: a GitHub Action (runs inside CI with a token), not a tool",
+    "seen": true
   },
   {
     "name": "web3astral",
@@ -1614,7 +1618,8 @@
       10
     ],
     "niche": true,
-    "label": "CORRECTED 2026-12-05 after the first niche run, on the owner's note (was library/no, 'README is placeholder text, repo is a Solidity/hardhat project'). The README names nothing runnable, but package.json is a task runner (compile, test:coverage, deploy:local/sepolia/mainnet, node), which repomcp serves by design, so it is a fit. All tasks write, so there is no read-only smoke call."
+    "label": "CORRECTED 2026-12-05 after the first niche run, on the owner's note (was library/no, 'README is placeholder text, repo is a Solidity/hardhat project'). The README names nothing runnable, but package.json is a task runner (compile, test:coverage, deploy:local/sepolia/mainnet, node), which repomcp serves by design, so it is a fit. All tasks write, so there is no read-only smoke call.",
+    "seen": true
   },
   {
     "name": "mpo",
@@ -1636,7 +1641,8 @@
       "expect": "\\S"
     },
     "niche": true,
-    "label": "README: Go library plus two CLIs (img2mpo, mpo2img)"
+    "label": "README: Go library plus two CLIs (img2mpo, mpo2img)",
+    "seen": true
   },
   {
     "name": "reachability-checker",
@@ -1658,7 +1664,8 @@
       "expect": "\\S"
     },
     "niche": true,
-    "label": "README: a small command-line utility that checks TCP reachability from a CSV"
+    "label": "README: a small command-line utility that checks TCP reachability from a CSV",
+    "seen": true
   },
   {
     "name": "uptime-monitor",
@@ -1680,7 +1687,8 @@
       "expect": "\\S"
     },
     "niche": true,
-    "label": "README: CLI `uptime-monitor <url...> [--json] [--warn-days n]`"
+    "label": "README: CLI `uptime-monitor <url...> [--json] [--warn-days n]`",
+    "seen": true
   },
   {
     "name": "openclaw-bridge",
@@ -1693,7 +1701,8 @@
       0
     ],
     "niche": true,
-    "label": "README: a Claude Code skill (SKILL.md) that talks to a remote agent, not a runnable tool"
+    "label": "README: a Claude Code skill (SKILL.md) that talks to a remote agent, not a runnable tool",
+    "seen": true
   },
   {
     "name": "gittools",
@@ -1715,29 +1724,22 @@
       "expect": "\\S"
     },
     "niche": true,
-    "label": "README: three small python/bash scripts (Finder, Dumper, Extractor)"
+    "label": "README: three small python/bash scripts (Finder, Dumper, Extractor)",
+    "seen": true
   },
   {
     "name": "mitool",
     "repo": "MiForge/MiTool",
     "sha": "676a9f707d624b5da5fa66ca8213e6a54a8f6d77",
     "kind": "cli",
-    "fit": true,
+    "fit": false,
     "tools": [
-      1,
-      10
+      0,
+      0
     ],
-    "smoke": {
-      "tool": "@readonly",
-      "args": {},
-      "expect": "\\S"
-    },
-    "real": {
-      "args": {},
-      "expect": "\\S"
-    },
     "niche2": true,
-    "label": "README: a command `mitool` (pip install pymitool), no options documented"
+    "label": "CORRECTED 2026-12-05 after the niche2 runs, on the owner's note (was cli/fit, tools 1-10: README `mitool`, no options documented). The command is an interactive menu (console.input prompts that launch Xiaomi flashing tools), so a tool call could only hang or fail; the intended verdict is not-fit with the cause interactive. Original label: README: a command `mitool` (pip install pymitool), no options documented.",
+    "seen": true
   },
   {
     "name": "macadmin-scripts",
@@ -1759,7 +1761,8 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: a box of macOS admin scripts (getmacosipsws.py, installinstallmacos.py with --help, munki_bundle_pkg_finder.py)"
+    "label": "README: a box of macOS admin scripts (getmacosipsws.py, installinstallmacos.py with --help, munki_bundle_pkg_finder.py)",
+    "seen": true
   },
   {
     "name": "yoctocolors",
@@ -1772,7 +1775,8 @@
       0
     ],
     "niche2": true,
-    "label": "README: a JS library for terminal colors (import colors from 'yoctocolors')"
+    "label": "README: a JS library for terminal colors (import colors from 'yoctocolors')",
+    "seen": true
   },
   {
     "name": "jupiter-swap-api-client",
@@ -1785,7 +1789,8 @@
       0
     ],
     "niche2": true,
-    "label": "README: a Rust client library crate for the Jupiter Swap API"
+    "label": "README: a Rust client library crate for the Jupiter Swap API",
+    "seen": true
   },
   {
     "name": "ytcast",
@@ -1811,7 +1816,8 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: one Go command `ytcast` with -d/-l/-s/-t options; `ytcast -l` lists cached devices"
+    "label": "README: one Go command `ytcast` with -d/-l/-s/-t options; `ytcast -l` lists cached devices",
+    "seen": true
   },
   {
     "name": "shred-sh",
@@ -1833,7 +1839,8 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: shell utility `shred [-v] [-n N] [-z] [-k] FILE|DIR` (overwrites files)"
+    "label": "README: shell utility `shred [-v] [-n N] [-z] [-k] FILE|DIR` (overwrites files)",
+    "seen": true
   },
   {
     "name": "utm",
@@ -1846,7 +1853,8 @@
       0
     ],
     "niche2": true,
-    "label": "README: a Python library (utm.from_latlon / utm.to_latlon)"
+    "label": "README: a Python library (utm.from_latlon / utm.to_latlon)",
+    "seen": true
   },
   {
     "name": "kubetail",
@@ -1868,7 +1876,8 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: a bash script `kubetail` that tails logs of several pods"
+    "label": "README: a bash script `kubetail` that tails logs of several pods",
+    "seen": true
   },
   {
     "name": "me-cleaner",
@@ -1890,7 +1899,8 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: a Python script, `python me_cleaner.py -S -O out.bin in.bin`"
+    "label": "README: a Python script, `python me_cleaner.py -S -O out.bin in.bin`",
+    "seen": true
   },
   {
     "name": "why-is-node-running",
@@ -1912,6 +1922,180 @@
       "expect": "\\S"
     },
     "niche2": true,
-    "label": "README: a debug library that also ships a CLI (`why-is-node-running /path/to/file.js`)"
+    "label": "README: a debug library that also ships a CLI (`why-is-node-running /path/to/file.js`)",
+    "seen": true
+  },
+  {
+    "name": "resticker",
+    "repo": "djmaze/resticker",
+    "sha": "da9942618fabe365ab467a96592aeb6b16915905",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche3": true,
+    "label": "README: a Docker image that runs scheduled restic backups, configured with compose files and environment variables; no command to call"
+  },
+  {
+    "name": "youtube-comment-downloader",
+    "repo": "egbertbouman/youtube-comment-downloader",
+    "sha": "3f557bc8023d9e3ab9edda93bcd516ca2b33d3c1",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche3": true,
+    "label": "README: a command `youtube-comment-downloader --url URL -o out` with --youtubeid/--format/--limit/--language/--sort options"
+  },
+  {
+    "name": "carbon-obfuscator",
+    "repo": "0sir1ss/Carbon",
+    "sha": "30b15a66a8aec7ddefffdfa782b3793b95c57d8a",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche3": true,
+    "label": "README: a Python obfuscator run as `python carbon.py` (marked UNMAINTAINED); the README shows no options"
+  },
+  {
+    "name": "go-shellwords",
+    "repo": "mattn/go-shellwords",
+    "sha": "8f120690c0787b7c19014e0637d0a51d0348d1b8",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche3": true,
+    "label": "README: a Go library (shellwords.Parse)"
+  },
+  {
+    "name": "ics-pa",
+    "repo": "NJU-ProjectN/ics-pa",
+    "sha": "5ddac2e81f291f37a9f8734b25a41a26be7cfecf",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche3": true,
+    "label": "README: a university course assignment scaffold (`bash init.sh subproject-name`), not a tool"
+  },
+  {
+    "name": "laravel-form-builder",
+    "repo": "4xmen/laravel-form-builder",
+    "sha": "a1c0cda44de5293ed3919fffbc16dfb4b2c3fff7",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche3": true,
+    "label": "README: a browser form-builder page (npm install, then open index.html)"
+  },
+  {
+    "name": "claude-watermark-cleaner",
+    "repo": "mikiane/claude-watermark-cleaner",
+    "sha": "63171ace22f27eff9985ae4ceaaf6029827fd189",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche3": true,
+    "label": "README: a stdlib Python script `python3 clean_claude_watermark.py texte.md -o out.md` or `--clipboard`"
+  },
+  {
+    "name": "kiss-worker",
+    "repo": "fishjar/kiss-worker",
+    "sha": "7f6efdec4d97e1d6ed816db5f7d58cd8a65de9c0",
+    "kind": "api",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "op": "GET /rules",
+      "args": {
+        "psk": "x"
+      },
+      "expect": "\"path\""
+    },
+    "niche3": true,
+    "label": "README: a sync service with two public endpoints, POST /sync and GET /rules?psk=..."
+  },
+  {
+    "name": "amazon-music",
+    "repo": "AmineSoukara/amazon-music",
+    "sha": "bba1f30815652ef889bb9c9704f6926983617161",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche3": true,
+    "label": "README: the intro calls it a FastAPI API, but every documented use is the `amz URL_OR_ID [-q quality] [-t type] [-o dir]` command (pip install amazon-music)"
+  },
+  {
+    "name": "mocha-jenkins-reporter",
+    "repo": "juhovh/mocha-jenkins-reporter",
+    "sha": "5d0ec19067bea10af2b5e7952d2c24471e149160",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche3": true,
+    "label": "README: a mocha reporter plugin (`--reporter mocha-jenkins-reporter`), a library"
   }
 ]

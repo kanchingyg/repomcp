@@ -10,6 +10,8 @@ HOLDOUT=1 node bench/eval.mjs --external       # 11 repos that were never looked
 FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, labelled before the first run, tuned on after one look (fresh1)
 FRESH2=1 node bench/eval.mjs --external        # 20 repos picked by bench/fresh2-select.sh (a fixed written rule), labelled before the first run, run once
 FRESH3=1 node bench/eval.mjs --external        # 25 repos picked by bench/fresh3-select.sh, same discipline
+NICHE=1 / NICHE2=1 node bench/eval.mjs --external   # 10 tiny repos each (niche-select.sh / niche2-select.sh); both are SEEN now (tuned on, `seen: true` in corpus.json)
+NICHE3=1 node bench/eval.mjs --external        # 10 tiny repos picked by niche3-select.sh (rule committed first), labelled before the first run, run once
 node bench/verdicts.mjs [group|name ...]       # verdict-only pass (no install, no smoke) for calibrating ranks
 
 node bench/eval.mjs --external petstore black  # some by name
