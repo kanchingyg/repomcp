@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { setGuards, startMcpServer, type McpOptions } from "../bridge.js";
 import { createGuard } from "../guard.js";
 import { isLoopbackHost, newToken, startHttp } from "../http.js";
@@ -87,11 +89,28 @@ export function buildToolset(surface: Surface, opts: ServeOptions = {}): { all: 
   return { all: [...visible, search, describe, call], listed, handlers };
 }
 
+/** What the repo is for, in its own words: the first prose paragraph of the README, plus the env vars it names. */
+export function readmeBrief(root: string): string {
+  let text: string;
+  try {
+    text = readFileSync(join(root, "README.md"), "utf8");
+  } catch {
+    return "";
+  }
+  const para = text
+    .split(/\r?\n\s*\r?\n/)
+    .map((p) => p.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_]/g, "").replace(/\s+/g, " ").trim())
+    .find((p) => p.length > 40 && !/^(#|\||<|-|\[|\$|\+|\u2502|\u250c)/.test(p) && !/^[^a-z]*$/.test(p));
+  const env = [...new Set(text.match(/\b[A-Z][A-Z0-9]+_(?:URL|TOKEN|KEY|SECRET|DSN|PROFILE|REGION)\b/g) ?? [])].slice(0, 6);
+  return [para ? `Purpose: ${para.length > 300 ? `${para.slice(0, 297)}...` : para}` : "", env.length ? `Needs in the environment: ${env.join(", ")}.` : ""].filter(Boolean).join(" ");
+}
+
 /** What the agent should know about this server before its first call. */
-export function instructionsFor(surface: Surface, ts: { all: RepomcpTool[]; listed: RepomcpTool[] }, opts: ServeOptions = {}): string {
+export function instructionsFor(surface: Surface, ts: { all: RepomcpTool[]; listed: RepomcpTool[] }, opts: ServeOptions = {}, brief = ""): string {
   const writes = surface.tools.filter((t) => t.mutates).length;
-  const what = surface.kind === "cli" ? "commands of the CLI" : surface.kind === "library" ? "library functions" : "HTTP operations of the API";
+  const what = surface.kind === "mcp" ? "tools of the repo's own MCP server" : surface.kind === "cli" ? "commands of the CLI" : surface.kind === "library" ? "library functions" : "HTTP operations of the API";
   const lines = [
+    ...(brief ? [brief] : []),
     `Tools for ${surface.label}: the ${what} found in the repo (${surface.kind}, from ${surface.source}). ${ts.all.length - (ts.all.length > ts.listed.length ? 3 : 0)} tools; names follow the repo's own operation names.`,
   ];
   if (ts.all.length > ts.listed.length) lines.push("Many tools: use search_tools to find one, describe_tool for its arguments, call_tool to run it.");
@@ -113,7 +132,7 @@ export async function prepare(root: string, opts: ServeOptions): Promise<{ verdi
   const { verdict } = await detectGuarded(root, opts);
   if (!verdict.primary || verdict.primary.tools.length === 0) return { verdict };
   const toolset = buildToolset(verdict.primary, opts);
-  return { verdict, toolset, instructions: instructionsFor(verdict.primary, toolset, opts) };
+  return { verdict, toolset, instructions: instructionsFor(verdict.primary, toolset, opts, readmeBrief(root)) };
 }
 
 /** True when the operator named the API origin (flag or env), so credentials may go there. */

@@ -37,7 +37,7 @@ export function childEnv(): NodeJS.ProcessEnv {
 }
 
 /** Environment for running a crawled tool: the operator's own, minus repomcp's settings. */
-function runEnv(): NodeJS.ProcessEnv {
+export function runEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("REPOMCP_")));
 }
 

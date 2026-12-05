@@ -24,7 +24,8 @@
     "build": "tsc",
     "test": "npm run build && vitest run",
     "prepublishOnly": "npm run build",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "eval": "node bench/eval.mjs"
   },
   "engines": {
     "node": ">=18"

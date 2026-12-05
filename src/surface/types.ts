@@ -2,7 +2,7 @@ import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 
 /** A machine interface a repo exposes. Each surface brings its own tools. */
-export type SurfaceKind = "openapi" | "routes" | "cli" | "library";
+export type SurfaceKind = "mcp" | "openapi" | "routes" | "cli" | "library";
 
 export type Surface = {
   kind: SurfaceKind;
@@ -20,7 +20,7 @@ export type Surface = {
 };
 
 /** What a repo is, from an MCP point of view. */
-export type RepoKind = "api" | "cli" | "library" | "app" | "unknown";
+export type RepoKind = "mcp" | "api" | "cli" | "library" | "app" | "unknown";
 
 export type Verdict = {
   root: string;

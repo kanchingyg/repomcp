@@ -64,7 +64,7 @@ const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s}'`);
 
 async function load(p: ParsedArgs, targetArg: string | undefined): Promise<{ target: ResolvedTarget; v: Verdict; opts: ServeOptions }> {
   const surface = flagStr(p, "--surface");
-  if (surface && !["openapi", "cli", "routes", "library"].includes(surface)) throw new JourneyError(`--surface must be openapi, cli or routes (got ${surface}).`, "bad_args");
+  if (surface && !["mcp", "openapi", "cli", "routes", "library"].includes(surface)) throw new JourneyError(`--surface must be mcp, openapi, cli or routes (got ${surface}).`, "bad_args");
   const target = await resolveTarget(targetArg, { refresh: flagBool(p, "--refresh"), path: flagStr(p, "--path"), spec: flagStr(p, "--spec") });
   const opts = { ...serveOptions(p), specUrl: target.specUrl };
   let { verdict: v } = await detectGuarded(target.root, opts);

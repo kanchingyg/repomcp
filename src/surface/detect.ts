@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { join, relative } from "node:path";
-import { cliSurface, findDeclaredClis, installCli } from "./cli.js";
+import { cliSurface, findDeclaredClis, installCli, trustedBinary } from "./cli.js";
+import { declaresMcp, mcpSurface } from "./mcp.js";
 import { loadSpecs, openApiSurface } from "./openapi.js";
 import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface } from "./routes.js";
@@ -14,6 +15,9 @@ export type DetectOptions = {
   surface?: SurfaceKind;
   /** Install declared CLIs that are not on PATH (uv/npm/cargo/go). */
   install?: boolean;
+  /** Passed to a repo's own MCP server when it runs a tool. */
+  allowWrite?: boolean;
+  dryRun?: boolean;
   fetchImpl?: typeof fetch;
 };
 
@@ -87,12 +91,23 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     skipped.push({ kind: "openapi", source: relative(root, o.file), why: `another spec (${o.operations.length} operations${o.title ? `, ${o.title}` : ""}); point repomcp at its folder to serve it` });
 
   for (const cli of findDeclaredClis(root)) {
-    if (opts.install && !(await cliSurface(cli, root)).executable) {
-      hints.push(`--install ran the repo's own build code for ${cli.bin} (${cli.install.join(" ")}). Only use it on repos you trust.`);
+    const where = relative(root, cli.manifest);
+    // A spec wins, so do not run the CLI's --help (a slow interpreter start per subcommand) just to skip it.
+    if (spec && opts.surface !== "cli") {
+      skipped.push({ kind: "cli", source: `${cli.bin} (${cli.ecosystem} CLI) (${where})`, why: "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)" });
+      continue;
+    }
+    let bin = trustedBinary(cli.bin, root);
+    if (!bin && opts.install) {
+      hints.push(`--install ran the repo's own build code for ${cli.bin} (${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}). Only use it on repos you trust.`);
       const r = installCli(cli, root);
       if (!r.ok) hints.push(`Install of ${cli.bin} failed: ${r.output.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
+      bin = trustedBinary(cli.bin, root);
     }
-    surfaces.push(await cliSurface(cli, root));
+    const ownMcp = declaresMcp(cli.dir, cli.bin);
+    if (!bin && ownMcp) hints.push(`${cli.bin} ships its own MCP server; with --install repomcp serves it as is.`);
+    const mcp = bin && ownMcp && opts.surface !== "cli" ? await mcpSurface(bin, cli.bin, where, opts) : undefined;
+    surfaces.push(mcp ?? (await cliSurface(cli, root)));
   }
 
   if (!surfaces.some((s) => s.kind === "openapi")) {
@@ -108,7 +123,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   const pick = (k: SurfaceKind) => surfaces.find((s) => s.kind === k && (s.tools.length > 0 || !s.executable));
   let primary: Surface | undefined;
   if (opts.surface) primary = surfaces.find((s) => s.kind === opts.surface);
-  else primary = pick("openapi") ?? surfaces.find((s) => s.kind === "cli" && s.tools.length) ?? pick("cli") ?? pick("routes");
+  else primary = pick("mcp") ?? pick("openapi") ?? surfaces.find((s) => s.kind === "cli" && s.tools.length) ?? pick("cli") ?? pick("routes");
 
   for (const s of surfaces) {
     if (s === primary) continue;
@@ -122,7 +137,11 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   let kind: RepoKind;
   let fit: boolean;
   let reason: string;
-  if (primary?.kind === "openapi" || primary?.kind === "routes") {
+  if (primary?.kind === "mcp") {
+    kind = "mcp";
+    fit = true;
+    reason = `Ships its own MCP server (${primary.tools.length} tools); served as is.`;
+  } else if (primary?.kind === "openapi" || primary?.kind === "routes") {
     kind = "api";
     fit = true;
     reason = primary.kind === "openapi" ? `HTTP API with an OpenAPI spec (${primary.tools.length} operations).` : `HTTP routes found by scanning code (${primary.tools.length}); no spec, so expect gaps.`;

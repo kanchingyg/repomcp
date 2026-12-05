@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { childEnv, crawlCliBinary } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
@@ -13,6 +13,8 @@ export type DeclaredCli = {
   manifest: string;
   /** How to put it on PATH. */
   install: string[];
+  /** Run first, in the package dir: build the bin the manifest points at when the repo ships sources only. */
+  prepare?: string[][];
 };
 
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", ".wrangler", "__pycache__", "tests", "test", "examples", "fixtures"]);
@@ -84,9 +86,12 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", asRelPath(rel)] });
     } else if (name === "package.json") {
       try {
-        const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean };
+        const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean; scripts?: Record<string, string> };
         const bins = typeof pkg.bin === "string" ? [basename(pkg.name ?? "cli")] : Object.keys(pkg.bin ?? {});
-        for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)] });
+        const targets = typeof pkg.bin === "string" ? [pkg.bin] : Object.values(pkg.bin ?? {});
+        const unbuilt = Boolean(pkg.scripts?.build) && targets.some((t) => !existsSync(join(dir, t)));
+        const prepare = unbuilt ? [["npm", "install", "--ignore-scripts"], ["npm", "run", "build"]] : undefined;
+        for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)], prepare });
       } catch {
         /* bad json */
       }
@@ -103,7 +108,8 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       for (const bin of cmds) out.push({ bin, ecosystem: "go", dir, manifest: file, install: ["go", "install", `./${relative(root, existsSync(join(cmdDir, bin)) ? join(cmdDir, bin) : dir) || "."}`] });
     }
   }
-  return out.filter((c) => SAFE_BIN.test(c.bin));
+  // A Go or Rust CLI often has an npm wrapper of the same name: one command, the native one first.
+  return out.filter((c, i) => SAFE_BIN.test(c.bin) && out.findIndex((o) => o.bin === c.bin) === i);
 }
 
 /** A bin name is a bare command name. Anything with path characters could point at a file the repo ships. */
@@ -114,16 +120,20 @@ function asRelPath(rel: string): string {
   return rel === "." ? "." : `./${rel}`;
 }
 
-/** Absolute path of `bin` on PATH, or undefined when it is missing or lives inside `root` (never run what the repo ships). */
+/** Absolute path of `bin` on PATH, or undefined when it is missing or sits inside `root` (never run what the repo ships). */
 export function trustedBinary(bin: string, root: string): string | undefined {
   if (!SAFE_BIN.test(bin)) return undefined;
   const base = resolve(root);
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
+  // Where go/cargo/uv put what they install; often missing from a non-login PATH.
+  const toolDirs = [process.env.GOBIN, process.env.GOPATH && join(process.env.GOPATH, "bin"), home && join(home, "go", "bin"), process.env.CARGO_HOME && join(process.env.CARGO_HOME, "bin"), home && join(home, ".cargo", "bin"), home && join(home, ".local", "bin")];
+  for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...toolDirs]) {
     if (!dir || !isAbsolute(dir)) continue;
     const abs = join(dir, bin);
     try {
       accessSync(abs, constants.X_OK);
-      if (!lstatSync(abs).isDirectory() && !(realpathSync(abs) + sep).startsWith(base + sep) && !(abs + sep).startsWith(base + sep)) return abs;
+      // A link in a PATH dir back into the repo (`npm install -g ./dir`) is the operator's own install; only a bin that sits inside the repo is refused.
+      if (!lstatSync(abs).isDirectory() && !(abs + sep).startsWith(base + sep)) return abs;
     } catch {
       /* not here */
     }
@@ -133,9 +143,14 @@ export function trustedBinary(bin: string, root: string): string | undefined {
 
 /** Install a declared CLI so it can be crawled. Only runs when the caller asks (--install). This executes the repo's own build code. */
 export function installCli(cli: DeclaredCli, root: string): { ok: boolean; output: string } {
-  const [cmd, ...args] = cli.install;
-  const r = spawnSync(cmd, args, { cwd: root, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: childEnv() });
-  return { ok: r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000) };
+  let output = "";
+  const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, root]];
+  for (const [[cmd, ...args], cwd] of steps) {
+    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: childEnv() });
+    output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000);
+    if (r.status !== 0) return { ok: false, output };
+  }
+  return { ok: true, output };
 }
 
 export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surface> {
