@@ -14,6 +14,10 @@ export const VALUE_FLAGS = new Set([
   "--target",
   "--depth",
   "--port",
+  "--host",
+  "--token",
+  "--url",
+  "--allow-origin",
 ]);
 
 export type ParsedArgs = {

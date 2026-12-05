@@ -1,4 +1,7 @@
-import { setGuards, startMcpServer } from "../bridge.js";
+import { setGuards, startMcpServer, type McpOptions } from "../bridge.js";
+import { createGuard } from "../guard.js";
+import { isLoopbackHost, newToken, startHttp } from "../http.js";
+import { snippet, planRemote, TOKEN_ENV } from "../agent/add.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import { detectRepo, type DetectOptions } from "./detect.js";
@@ -10,7 +13,19 @@ export const MAX_REPLY_CHARS = 60_000;
 /** Above this many tools, list a few plus search/describe/call meta-tools. */
 export const LIST_LIMIT = 60;
 
-export type ServeOptions = DetectOptions & { allowWrite?: boolean; dryRun?: boolean; include?: string[]; exclude?: string[]; name?: string };
+export type ServeOptions = DetectOptions & {
+  allowWrite?: boolean;
+  dryRun?: boolean;
+  include?: string[];
+  exclude?: string[];
+  name?: string;
+  /** Let API calls reach private, loopback and metadata addresses. */
+  allowPrivate?: boolean;
+  /** Send REPOMCP_AUTH / REPOMCP_HEADERS to the host the spec's own `servers` names. Default: only to a --base-url you gave. */
+  trustSpecServers?: boolean;
+};
+
+export type HttpServeOptions = { host?: string; port?: number; token?: string; allowOrigins?: string[] };
 
 function globToRe(g: string): RegExp {
   return new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
@@ -82,7 +97,12 @@ export function instructionsFor(surface: Surface, ts: { all: RepomcpTool[]; list
   if (ts.all.length > ts.listed.length) lines.push("Many tools: use search_tools to find one, describe_tool for its arguments, call_tool to run it.");
   if (writes && !opts.allowWrite) lines.push(`${writes} state-changing tools are hidden. The user can restart the server with --allow-write to expose them.`);
   if (opts.dryRun) lines.push("Dry run: state-changing calls are not executed.");
-  if (surface.auth?.length) lines.push("Auth comes from the server's environment (REPOMCP_AUTH); a 401/403 means it is missing or wrong.");
+  if (surface.auth?.length)
+    lines.push(
+      baseIsTrusted(opts)
+        ? "Auth comes from the server's environment (REPOMCP_AUTH); a 401/403 means it is missing or wrong."
+        : "Credentials are not sent: the API host comes from the repo's own spec. The user can pass --base-url (or --trust-spec-servers) to send REPOMCP_AUTH.",
+    );
   lines.push(`Replies over ${MAX_REPLY_CHARS} characters are truncated; narrow with the tool's filter/limit arguments.`);
   return lines.join(" ");
 }
@@ -90,10 +110,21 @@ export function instructionsFor(surface: Surface, ts: { all: RepomcpTool[]; list
 /** Detect and build everything a transport needs. No I/O on stdin/stdout. */
 export async function prepare(root: string, opts: ServeOptions): Promise<{ verdict: Verdict; toolset?: ReturnType<typeof buildToolset>; instructions?: string }> {
   setGuards({ allowWrite: Boolean(opts.allowWrite), dryRun: Boolean(opts.dryRun) });
-  const verdict = await detectRepo(root, opts);
+  const { verdict } = await detectGuarded(root, opts);
   if (!verdict.primary || verdict.primary.tools.length === 0) return { verdict };
   const toolset = buildToolset(verdict.primary, opts);
   return { verdict, toolset, instructions: instructionsFor(verdict.primary, toolset, opts) };
+}
+
+/** True when the operator named the API origin (flag or env), so credentials may go there. */
+export const baseIsTrusted = (opts: ServeOptions) => Boolean(opts.baseUrl || process.env.REPOMCP_BASE_URL || opts.trustSpecServers);
+
+/** detectRepo with every API call routed through the SSRF/credential guard, pinned to the resolved base URL. */
+export async function detectGuarded(root: string, opts: ServeOptions): Promise<{ verdict: Verdict }> {
+  const g = createGuard({ allowPrivate: opts.allowPrivate, fetchImpl: opts.fetchImpl });
+  const verdict = await detectRepo(root, { ...opts, fetchImpl: g.fetch });
+  g.pin(verdict.primary?.baseUrl, baseIsTrusted(opts));
+  return { verdict };
 }
 
 /** stdio transport over a prepared toolset. */
@@ -101,15 +132,33 @@ export async function serve(root: string, opts: ServeOptions): Promise<Verdict> 
   const { verdict, toolset, instructions } = await prepare(root, opts);
   if (!toolset || !verdict.primary) return verdict;
   process.stderr.write(`repomcp: serving ${toolset.listed.length} of ${toolset.all.length} tools from ${verdict.primary.label}${opts.allowWrite ? "" : " (read-only)"}\n`);
-  startMcpServer({
-    repoRoot: root,
-    tools: toolset.all,
-    listedTools: toolset.listed,
-    handlers: toolset.handlers,
-    serverName: opts.name ? `repomcp-${opts.name}` : "repomcp",
-    instructions,
-    nCtx: Math.ceil(MAX_REPLY_CHARS / 1.2),
-  });
+  startMcpServer(mcpOptions(toolset, opts, instructions));
+  return verdict;
+}
+
+function mcpOptions(toolset: NonNullable<Awaited<ReturnType<typeof prepare>>["toolset"]>, opts: ServeOptions, instructions?: string): McpOptions {
+  return { tools: toolset.all, listedTools: toolset.listed, handlers: toolset.handlers, serverName: opts.name ? `repomcp-${opts.name}` : "repomcp", instructions, maxChars: MAX_REPLY_CHARS };
+}
+
+/** Streamable HTTP transport at /mcp. A non-loopback host needs a token; one is generated and shown once if none is given. */
+export async function serveHttp(root: string, opts: ServeOptions, http: HttpServeOptions): Promise<Verdict> {
+  const { verdict, toolset, instructions } = await prepare(root, opts);
+  if (!toolset || !verdict.primary) return verdict;
+  const host = http.host ?? "127.0.0.1";
+  const generated = !http.token && !isLoopbackHost(host);
+  const token = http.token ?? (generated ? newToken() : undefined);
+  const { port } = await startHttp({ mcp: mcpOptions(toolset, opts, instructions), host, port: http.port, token, allowOrigins: http.allowOrigins });
+  const shown = isLoopbackHost(host) || host === "0.0.0.0" || host === "::" ? "localhost" : host;
+  const url = `http://${shown}:${port}/mcp`;
+  const err = (t: string) => process.stderr.write(`${t}\n`);
+  err(`repomcp: serving ${toolset.listed.length} of ${toolset.all.length} tools from ${verdict.primary.label}${opts.allowWrite ? "" : " (read-only)"}`);
+  err(`repomcp: listening on ${url}`);
+  if (generated) err(`repomcp: generated token (shown once): ${token}\nrepomcp: clients send it as "Authorization: Bearer <token>"; the snippets below read it from ${TOKEN_ENV}, so export ${TOKEN_ENV}=<token> first.`);
+  else if (token) err(`repomcp: bearer token required (Authorization: Bearer ...). The snippets below read it from ${TOKEN_ENV}.`);
+  if (!isLoopbackHost(host)) err("repomcp: plain HTTP. Put TLS in front (reverse proxy or Cloudflare Tunnel) before exposing it beyond a trusted network.");
+  const plan = planRemote(url, opts.name ? `repomcp-${opts.name}` : undefined, Boolean(token));
+  err(`\nClaude Code:\n  ${snippet("claude", plan)}`);
+  err(`Other clients: repomcp add --url ${url} --for cursor|vscode|codex|cline|kilocode|roo|opencode|qwen|gemini|windsurf|zed|dsh`);
   return verdict;
 }
 

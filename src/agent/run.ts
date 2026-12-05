@@ -1,12 +1,11 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { setGuards } from "../bridge.js";
-import { detectRepo } from "../surface/detect.js";
+import { guardMutatingTool, redactSecrets, setGuards } from "../bridge.js";
 import { findSpecFiles } from "../surface/openapi.js";
-import { buildToolset, serve, verdictReport, type ServeOptions } from "../surface/serve.js";
+import { buildToolset, detectGuarded, serve, serveHttp, verdictReport, type ServeOptions } from "../surface/serve.js";
 import type { SurfaceKind, Verdict } from "../surface/types.js";
-import { HARNESSES, nameFromTarget, planAdd, snippet, writeConfig, type Harness } from "./add.js";
+import { HARNESSES, nameFromTarget, planAdd, planRemote, snippet, writeConfig, type Harness } from "./add.js";
 import { flagBool, flagList, flagStr, parseArgs, type ParsedArgs } from "./args.js";
 import { classifyError, EXIT, emitError, JourneyError, suggestNames } from "./errors.js";
 import { describeTool, summarize, toolLine } from "./format.js";
@@ -20,19 +19,25 @@ export const USAGE = `repomcp: turn any repo's API, spec or CLI into tools for a
   repomcp tools <target>                       one line per tool: r|w name(args)  summary
   repomcp describe <target> <tool>             arguments of one tool
   repomcp call <target> <tool> ['{"a":1}']     run a tool, print the result
-  repomcp add <target> [--for claude|cursor|vscode|codex|json] [--write]
+  repomcp add <target> [--for claude|cursor|vscode|codex|cline|kilocode|roo|opencode|qwen|gemini|windsurf|zed|dsh|json|all] [--write]
                                                print (or write) the MCP config
+  repomcp add --url <https://host/mcp> [--for ...]   same, for a repomcp served over HTTP
   repomcp serve <target>                       stdio MCP server (same as: <target> --mcp)
+  repomcp serve <target> --http [--port 8787] [--host 127.0.0.1] [--token T]
+                                               Streamable HTTP at /mcp; a non-loopback host needs a token
+                                               (--token or REPOMCP_TOKEN, else one is generated and printed once)
 
 <target>   path | github:owner/repo | owner/repo | https URL of an OpenAPI spec
 Output     terse text by default; --json = full JSON; --raw = untouched upstream body (call)
 Choose     --surface openapi|cli|routes  --spec <file>  --path <subdir>  --base-url <url>
 Safety     writes are off unless --allow-write; --dry-run; --refresh re-fetches a remote target
+           API calls stay on the API's own host and never reach private/metadata addresses unless --allow-private;
+           REPOMCP_AUTH is sent only to a --base-url you gave (or with --trust-spec-servers)
 Env        REPOMCP_AUTH, REPOMCP_AUTH_<SCHEME>, REPOMCP_HEADERS='{"X-Key":"v"}', REPOMCP_BASE_URL, GITHUB_TOKEN
 Exit       0 ok | 1 error | 2 nothing to serve, not a fit, or no such tool | 3 write blocked
 `;
 
-const NON_PASSTHROUGH = new Set(["--json", "--raw", "--for", "--name", "--write", "--force", "--max-chars", "--refresh", "--mcp"]);
+const NON_PASSTHROUGH = new Set(["--json", "--raw", "--for", "--name", "--write", "--force", "--max-chars", "--refresh", "--mcp", "--http", "--port", "--host", "--token", "--url", "--allow-origin"]);
 
 function passthrough(p: ParsedArgs): string[] {
   const out: string[] = [];
@@ -47,6 +52,8 @@ function serveOptions(p: ParsedArgs): ServeOptions {
     install: flagBool(p, "--install"),
     allowWrite: flagBool(p, "--allow-write"),
     dryRun: flagBool(p, "--dry-run"),
+    allowPrivate: flagBool(p, "--allow-private"),
+    trustSpecServers: flagBool(p, "--trust-spec-servers"),
     include: flagList(p, "--include"),
     exclude: flagList(p, "--exclude"),
   };
@@ -59,7 +66,7 @@ async function load(p: ParsedArgs, targetArg: string | undefined): Promise<{ tar
   if (surface && !["openapi", "cli", "routes", "library"].includes(surface)) throw new JourneyError(`--surface must be openapi, cli or routes (got ${surface}).`, "bad_args");
   const target = await resolveTarget(targetArg, { refresh: flagBool(p, "--refresh"), path: flagStr(p, "--path"), spec: flagStr(p, "--spec") });
   const opts = { ...serveOptions(p), specUrl: target.specUrl };
-  let v = await detectRepo(target.root, opts);
+  let { verdict: v } = await detectGuarded(target.root, opts);
   if (target.empty) v = { ...v, reason: "The repository is empty." };
   return { target, v, opts };
 }
@@ -136,12 +143,18 @@ async function dispatch(cmd: string, targetArg: string | undefined, rest: string
   if (cmd === "serve") {
     const target = await resolveTarget(targetArg, { refresh: flagBool(p, "--refresh"), path: flagStr(p, "--path"), spec: flagStr(p, "--spec") });
     const opts = { ...serveOptions(p), specUrl: target.specUrl };
-    const v = await serve(target.root, { ...opts, name: nameFromTarget(target.canonical) });
+    const named = { ...opts, name: nameFromTarget(target.canonical) };
+    const port = flagStr(p, "--port");
+    if (port !== undefined && !(Number(port) >= 0 && Number(port) < 65536 && Number.isInteger(Number(port)))) throw new JourneyError(`--port must be 0-65535 (got ${port}).`, "bad_args");
+    const v = flagBool(p, "--http")
+      ? await serveHttp(target.root, named, { host: flagStr(p, "--host"), port: port === undefined ? undefined : Number(port), token: flagStr(p, "--token") ?? process.env.REPOMCP_TOKEN, allowOrigins: flagList(p, "--allow-origin") })
+      : await serve(target.root, named);
     if (!v.primary || v.primary.tools.length === 0) throw new JourneyError(`Nothing to serve. ${v.reason}`, "not_fit", EXIT.notFit, [...v.hints, ...whatWouldFit(v)].join(" "));
     return;
   }
-  const { target, v, opts } = await load(p, targetArg);
   const json = flagBool(p, "--json");
+  if (cmd === "add" && flagStr(p, "--url")) return addConfig(p, planRemote(flagStr(p, "--url")!, flagStr(p, "--name"), flagBool(p, "--auth") ? true : undefined), json);
+  const { target, v, opts } = await load(p, targetArg);
   const report = inspectReport(target, v, opts);
   const servable = report.servable === true;
 
@@ -173,18 +186,7 @@ async function dispatch(cmd: string, targetArg: string | undefined, rest: string
     return;
   }
   if (cmd === "add") {
-    const forWhat = flagStr(p, "--for") ?? "claude";
-    const targets = forWhat === "all" ? HARNESSES : [forWhat as Harness];
-    if (targets.some((h) => !HARNESSES.includes(h))) throw new JourneyError(`--for must be one of ${HARNESSES.join(", ")}, all.`, "bad_args");
-    const plan = planAdd(target.canonical, passthrough(p), Boolean(v.primary.auth?.length), flagStr(p, "--name"));
-    if (flagBool(p, "--write")) {
-      const files = targets.map((h) => writeConfig(h, process.cwd(), plan));
-      process.stdout.write(json ? `${JSON.stringify({ name: plan.name, wrote: files })}\n` : `wrote ${files.join(", ")} (server "${plan.name}"; secrets are env placeholders, export them yourself)\n`);
-      return;
-    }
-    if (json) process.stdout.write(`${JSON.stringify({ name: plan.name, command: "npx", args: plan.args, env: plan.envNames, snippets: Object.fromEntries(HARNESSES.map((h) => [h, snippet(h, plan)])) })}\n`);
-    else process.stdout.write(`${targets.map((h) => snippet(h, plan)).join("\n\n")}\n`);
-    return;
+    return addConfig(p, planAdd(target.canonical, passthrough(p), Boolean(v.primary.auth?.length), flagStr(p, "--name")), json);
   }
   // call
   const tool = find(rest[0]);
@@ -200,20 +202,38 @@ async function dispatch(cmd: string, targetArg: string | undefined, rest: string
   }
   if (tool.mutates && !opts.allowWrite) throw new JourneyError(`"${tool.name}" changes state; pass --allow-write to run it.`, "write_blocked", EXIT.writeBlocked);
   setGuards({ allowWrite: Boolean(opts.allowWrite), dryRun: Boolean(opts.dryRun) });
+  const blocked = guardMutatingTool(tool);
+  if (blocked.blocked) {
+    process.stdout.write(`${blocked.reason}\n`);
+    return;
+  }
   const result: unknown = await ts.handlers[tool.name](args);
   const env = typeof result === "object" && result !== null ? (result as Record<string, unknown>) : {};
   const isEnvelope = "status" in env && "body" in env;
   const failed = env.ok === false || "error" in env;
-  if (flagBool(p, "--raw")) emitBulk(compact(isEnvelope ? env.body : result), p);
-  else if (json) emitBulk(JSON.stringify(result), p);
+  if (flagBool(p, "--raw")) emitBulk(redactSecrets(compact(isEnvelope ? env.body : result)), p);
+  else if (json) emitBulk(redactSecrets(JSON.stringify(result)), p);
   else {
     const shown = isEnvelope && env.ok !== false ? env.body : result;
     const s = summarize(shown);
-    process.stdout.write(`${compact(s.value)}\n`);
+    process.stdout.write(`${redactSecrets(compact(s.value))}\n`);
     if (s.cut) process.stderr.write("repomcp: output summarized; --raw for the full body, --json for the envelope\n");
   }
   if (failed) {
     if (typeof env.hint === "string") process.stderr.write(`hint: ${env.hint}\n`);
     process.exitCode = EXIT.error;
   }
+}
+
+function addConfig(p: ParsedArgs, plan: ReturnType<typeof planAdd>, json: boolean): void {
+  const forWhat = flagStr(p, "--for") ?? "claude";
+  const targets = forWhat === "all" ? HARNESSES : [forWhat as Harness];
+  if (targets.some((h) => !HARNESSES.includes(h))) throw new JourneyError(`--for must be one of ${HARNESSES.join(", ")}, all.`, "bad_args");
+  if (flagBool(p, "--write")) {
+    const files = targets.map((h) => writeConfig(h, process.cwd(), plan));
+    process.stdout.write(json ? `${JSON.stringify({ name: plan.name, wrote: files })}\n` : `wrote ${files.join(", ")} (server "${plan.name}"; secrets are env references or <PLACEHOLDERS>, set them yourself)\n`);
+    return;
+  }
+  if (json) process.stdout.write(`${JSON.stringify({ name: plan.name, url: plan.url, command: plan.url ? undefined : "npx", args: plan.url ? undefined : plan.args, env: plan.envNames, snippets: Object.fromEntries(HARNESSES.map((h) => [h, snippet(h, plan)])) })}\n`);
+  else process.stdout.write(`${targets.map((h) => snippet(h, plan)).join("\n\n")}\n`);
 }
