@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
-import { crawlCliBinary } from "../adapters/cli-crawler.js";
+import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { childEnv, crawlCliBinary } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
 
 export type DeclaredCli = {
@@ -29,10 +29,12 @@ function manifests(root: string, depth = 3): string[] {
     for (const e of entries) {
       if (SKIP.has(e) || e.startsWith(".")) continue;
       const abs = join(dir, e);
-      if (["pyproject.toml", "package.json", "Cargo.toml", "go.mod"].includes(e)) out.push(abs);
+      if (["pyproject.toml", "package.json", "Cargo.toml", "go.mod"].includes(e)) {
+        if (lstatSync(abs).isFile()) out.push(abs);
+      }
       else if (d > 0) {
         try {
-          if (statSync(abs).isDirectory()) walk(abs, d - 1);
+          if (lstatSync(abs).isDirectory()) walk(abs, d - 1);
         } catch {
           /* skip */
         }
@@ -79,12 +81,12 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
     const name = basename(file);
     if (name === "pyproject.toml") {
       const bins = [...tomlTableKeys(text, "project.scripts"), ...tomlTableKeys(text, "tool.poetry.scripts")];
-      for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", rel] });
+      for (const bin of bins) out.push({ bin, ecosystem: "python", dir, manifest: file, install: ["uv", "tool", "install", asRelPath(rel)] });
     } else if (name === "package.json") {
       try {
         const pkg = JSON.parse(text) as { name?: string; bin?: string | Record<string, string>; private?: boolean };
         const bins = typeof pkg.bin === "string" ? [basename(pkg.name ?? "cli")] : Object.keys(pkg.bin ?? {});
-        for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", rel] });
+        for (const bin of bins) out.push({ bin, ecosystem: "node", dir, manifest: file, install: ["npm", "install", "-g", "--ignore-scripts", asRelPath(rel)] });
       } catch {
         /* bad json */
       }
@@ -101,44 +103,66 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
       for (const bin of cmds) out.push({ bin, ecosystem: "go", dir, manifest: file, install: ["go", "install", `./${relative(root, existsSync(join(cmdDir, bin)) ? join(cmdDir, bin) : dir) || "."}`] });
     }
   }
-  return out;
+  return out.filter((c) => SAFE_BIN.test(c.bin));
 }
 
-export function onPath(bin: string): boolean {
-  const r = spawnSync(process.platform === "win32" ? "where" : "which", [bin], { encoding: "utf8", shell: false });
-  return r.status === 0 && r.stdout.trim().length > 0;
+/** A bin name is a bare command name. Anything with path characters could point at a file the repo ships. */
+export const SAFE_BIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** `packages/cli` is a GitHub shorthand to npm; `./packages/cli` is a directory. */
+function asRelPath(rel: string): string {
+  return rel === "." ? "." : `./${rel}`;
 }
 
-/** Install a declared CLI so it can be crawled. Only runs when the caller asks (--install). */
+/** Absolute path of `bin` on PATH, or undefined when it is missing or lives inside `root` (never run what the repo ships). */
+export function trustedBinary(bin: string, root: string): string | undefined {
+  if (!SAFE_BIN.test(bin)) return undefined;
+  const base = resolve(root);
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const abs = join(dir, bin);
+    try {
+      accessSync(abs, constants.X_OK);
+      if (!lstatSync(abs).isDirectory() && !(realpathSync(abs) + sep).startsWith(base + sep) && !(abs + sep).startsWith(base + sep)) return abs;
+    } catch {
+      /* not here */
+    }
+  }
+  return undefined;
+}
+
+/** Install a declared CLI so it can be crawled. Only runs when the caller asks (--install). This executes the repo's own build code. */
 export function installCli(cli: DeclaredCli, root: string): { ok: boolean; output: string } {
   const [cmd, ...args] = cli.install;
-  const r = spawnSync(cmd, args, { cwd: root, encoding: "utf8", shell: false, timeout: 300_000 });
+  const r = spawnSync(cmd, args, { cwd: root, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: childEnv() });
   return { ok: r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-2000) };
 }
 
 export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surface> {
   const source = relative(root, cli.manifest);
-  if (!onPath(cli.bin)) {
+  const label = `${cli.bin} (${cli.ecosystem} CLI)`;
+  const bin = trustedBinary(cli.bin, root);
+  if (!bin) {
     return {
       kind: "cli",
       source,
-      label: `${cli.bin} (${cli.ecosystem} CLI)`,
+      label,
       confidence: "medium",
       executable: false,
       tools: [],
       handlers: {},
-      notes: [`"${cli.bin}" is declared but not installed. Run with --install, or: ${cli.install.join(" ")}`],
+      notes: [`"${cli.bin}" is declared but not installed. Run with --install (this executes the repo's build code), or install it yourself: ${cli.install.join(" ")}`],
     };
   }
-  const d = await crawlCliBinary(cli.bin, { depth: 2 });
+  const d = await crawlCliBinary(bin, { depth: 2, trusted: true });
   return {
     kind: "cli",
     source,
-    label: `${cli.bin} (${cli.ecosystem} CLI)`,
+    label,
     confidence: d.tools.length ? "high" : "low",
     executable: d.tools.length > 0,
     tools: d.tools,
     handlers: d.handlers,
-    notes: d.tools.length ? [] : [`"${cli.bin} --help" produced nothing parseable.`],
+    notes: d.tools.length ? ["CLI tools run programs, so each one needs --allow-write unless it is a plain list/show/get/status/info/version command."] : [`"${cli.bin} --help" produced nothing parseable.`],
   };
 }

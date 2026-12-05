@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
@@ -57,7 +57,7 @@ const MAX_SNIFF_BYTES = 4 * 1024 * 1024;
 // Oddly named files in test/mock dirs are fixtures, not the repo's API.
 const TEST_DIR = /(^|\/)(tests?|testdata|fixtures?|__tests__|mocks?|__mocks__|e2e)\//i;
 const DATA_FILE = /\.(json|ya?ml)$/i;
-const SPEC_KEY = /(^|\n)\s*"?(openapi|swagger)"?\s*:\s*"?[23]/;
+const SPEC_KEY = /(^|[\n{,])\s*"?(openapi|swagger)"?\s*:\s*"?[23]/;
 
 /** Any json/yaml whose head declares an openapi/swagger version, whatever its name. */
 export function looksLikeSpec(abs: string): boolean {
@@ -97,12 +97,14 @@ export function findSpecFiles(root: string): string[] {
       const abs = join(dir, e);
       let st;
       try {
-        st = statSync(abs);
+        st = lstatSync(abs);
       } catch {
         continue;
       }
       seen++;
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) stack.push(abs);
+      else if (!st.isFile()) continue;
       else if (SPEC_NAME.test(e) ? st.size <= MAX_SPEC_BYTES : DATA_FILE.test(e) && st.size <= MAX_SNIFF_BYTES && !TEST_DIR.test(relative(root, abs)) && looksLikeSpec(abs)) out.push(abs);
     }
   }
@@ -138,7 +140,8 @@ function loadRefFile(abs: string, ctx: RefCtx): Obj | null {
   if (ctx.cache.has(abs)) return ctx.cache.get(abs)!;
   let doc: Obj | null = null;
   try {
-    if (statSync(abs).size <= MAX_SPEC_BYTES) {
+    const st = lstatSync(abs);
+    if (st.isFile() && st.size <= MAX_SPEC_BYTES) {
       const text = readFileSync(abs, "utf8");
       doc = (text.trimStart().startsWith("{") || /\.json$/i.test(abs) ? JSON.parse(text) : parseYaml(text)) as Obj;
     }
@@ -150,8 +153,11 @@ function loadRefFile(abs: string, ctx: RefCtx): Obj | null {
 }
 
 /** Inline $refs (local, or relative files inside the repo) with a depth cap so recursive schemas terminate. */
-export function deref(doc: Obj, value: unknown, depth = 0, stack: string[] = [], ctx?: RefCtx): unknown {
-  if (Array.isArray(value)) return value.map((v) => deref(doc, v, depth, stack, ctx));
+export const MAX_DEREF_NODES = 20_000;
+
+export function deref(doc: Obj, value: unknown, depth = 0, stack: string[] = [], ctx?: RefCtx, budget = { n: 0 }): unknown {
+  if (++budget.n > MAX_DEREF_NODES) return { description: "(schema too large, truncated)" };
+  if (Array.isArray(value)) return value.map((v) => deref(doc, v, depth, stack, ctx, budget));
   if (!value || typeof value !== "object") return value;
   const o = value as Obj;
   if (typeof o.$ref === "string") {
@@ -173,16 +179,16 @@ export function deref(doc: Obj, value: unknown, depth = 0, stack: string[] = [],
       target = resolvePointer(loaded, frag);
     } else target = resolvePointer(doc, frag);
     if (depth > 8 || stack.includes(key)) return { type: "object", description: `(recursive ${ref.split("/").pop()})` };
-    return deref(targetDoc, target ?? {}, depth + 1, [...stack, key], nextCtx);
+    return deref(targetDoc, target ?? {}, depth + 1, [...stack, key], nextCtx, budget);
   }
   const out: Obj = {};
   for (const [k, v] of Object.entries(o)) {
     if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
-      out[k] = Object.fromEntries(Object.entries(v as Obj).map(([pk, pv]) => [pk, deref(doc, pv, depth, stack, ctx)]));
+      out[k] = Object.fromEntries(Object.entries(v as Obj).map(([pk, pv]) => [pk, deref(doc, pv, depth, stack, ctx, budget)]));
       continue;
     }
     if (k === "example" || k === "examples" || k === "xml" || k === "externalDocs") continue;
-    out[k] = deref(doc, v, depth, stack, ctx);
+    out[k] = deref(doc, v, depth, stack, ctx, budget);
   }
   return out;
 }
@@ -586,6 +592,13 @@ export function openApiSurface(
 
 /** Every parseable spec in a repo, best first: outside test/example dirs, then most operations. */
 export function loadSpecs(root: string): OpenApiDoc[] {
+  const refRoot = (() => {
+    try {
+      return statSync(root).isFile() ? dirname(root) : root;
+    } catch {
+      return root;
+    }
+  })();
   const isFixture = (f: string) => /(^|\/)(tests?|fixtures?|__tests__|examples?|samples?)\//i.test(relative(root, f));
   const specs: OpenApiDoc[] = [];
   for (const file of findSpecFiles(root)) {
@@ -596,7 +609,7 @@ export function loadSpecs(root: string): OpenApiDoc[] {
       continue;
     }
     const doc = parseSpecText(text);
-    if (doc) specs.push(extractOperations(doc, file, root));
+    if (doc) specs.push(extractOperations(doc, file, refRoot));
   }
   return specs.sort((a, b) => Number(isFixture(a.file)) - Number(isFixture(b.file)) || b.operations.length - a.operations.length);
 }

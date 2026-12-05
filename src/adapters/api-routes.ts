@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, lstatSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
 import type { AdapterDiscovery, ToolHandler } from "./types.js";
@@ -132,14 +132,16 @@ function walkFiles(
       const abs = join(current, entry);
       let st;
       try {
-        st = statSync(abs);
+        st = lstatSync(abs);
       } catch {
         continue;
       }
+      if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) {
         stack.push(abs);
         continue;
       }
+      if (!st.isFile()) continue;
       const rel = relative(dir, abs).split(sep).join("/");
       if (predicate(entry, rel)) out.push(abs);
     }

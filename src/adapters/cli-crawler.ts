@@ -30,6 +30,17 @@ export type ParsedHelp = {
 const MUTATE_RE =
   /\b(write|delete|remove|rm\b|push|deploy|destroy|drop|insert|update|mutate|create|purge|truncate|kill|prune|uninstall|erase|login|logout|password|save|set|add|install|upload|send|publish|apply|rename|edit|init)\b/i;
 
+/** Minimal environment for helper processes: nothing the operator configured for repomcp or its credentials. */
+export function childEnv(): NodeJS.ProcessEnv {
+  const keep = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USERPROFILE", "SystemRoot"];
+  return Object.fromEntries(keep.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+}
+
+/** Environment for running a crawled tool: the operator's own, minus repomcp's settings. */
+function runEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("REPOMCP_")));
+}
+
 const DEFAULT_DEPTH = 2;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_HELP_BYTES = 512 * 1024;
@@ -52,7 +63,7 @@ function isUnderSafeRoot(absPath: string, roots: string[]): boolean {
   return roots.some((root) => target === root || target.startsWith(`${root}\\`) || target.startsWith(`${root}/`));
 }
 
-export function resolveCliBinary(binary: string): string {
+export function resolveCliBinary(binary: string, trusted = false): string {
   const trimmed = binary.trim();
   if (!trimmed) {
     throw new Error("CLI binary name is required");
@@ -64,7 +75,7 @@ export function resolveCliBinary(binary: string): string {
     } catch {
       throw new Error(`CLI binary not executable: ${trimmed}`);
     }
-    if (!isUnderSafeRoot(abs, safeBinaryRoots())) {
+    if (!trusted && !isUnderSafeRoot(abs, safeBinaryRoots())) {
       throw new Error(`CLI binary path is outside allowed roots: ${trimmed}`);
     }
     return abs;
@@ -118,6 +129,8 @@ function spawnSyncSafe(
       maxBuffer: MAX_HELP_BYTES,
       windowsHide: true,
       shell: false,
+      killSignal: "SIGKILL",
+      env: childEnv(),
     });
     if (child.error && child.status === null && !child.stdout && !child.stderr) {
       return null;
@@ -373,12 +386,18 @@ function buildInputSchema(parsed: ParsedHelp): JsonSchema {
   };
 }
 
-function suggestsMutating(path: string[], helpText: string, summary?: string): boolean {
-  const blob = `${path.join(" ")} ${summary ?? ""}`;
-  return MUTATE_RE.test(blob);
+/** Subcommands that only read. Every other CLI tool can run arbitrary programs or change state, so it needs --allow-write. */
+const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", "info", "describe", "version", "whoami", "search"]);
+const NEVER_READ_ONLY = new Set(["bash", "sh", "zsh", "dash", "env", "xargs", "sed", "awk", "find", "chmod", "chown", "tee", "dd", "python", "python3", "node", "perl", "ruby", "git", "ssh", "curl", "wget"]);
+
+export function suggestsMutating(path: string[], binary = ""): boolean {
+  const bin = binary.split(/[/\\]/).pop() ?? "";
+  if (NEVER_READ_ONLY.has(bin)) return true;
+  const last = path[path.length - 1]?.toLowerCase();
+  return !(last && READ_ONLY_WORDS.has(last));
 }
 
-function buildArgv(
+export function buildArgv(
   binary: string,
   path: string[],
   parsed: ParsedHelp,
@@ -400,8 +419,11 @@ function buildArgv(
 
     if (f.takesValue && !f.negatable) {
       const long = f.long;
-      if (long) argv.push(`--${long}`, String(v));
-      else if (f.short) argv.push(`-${f.short}`, String(v));
+      if (long) argv.push(`--${long}=${String(v)}`);
+      else if (f.short) {
+        if (String(v).startsWith("-")) throw new Error(`Value for -${f.short} must not start with "-"`);
+        argv.push(`-${f.short}`, String(v));
+      }
       continue;
     }
 
@@ -417,11 +439,12 @@ function buildArgv(
     }
   }
 
-  argv.push(...positionalValues);
+  // "--" ends option parsing so a value like "-n" or "--output=x" stays a plain argument
+  if (positionalValues.length) argv.push("--", ...positionalValues);
   return argv;
 }
 
-function runBinaryAsync(
+export function runBinaryAsync(
   binary: string,
   args: string[],
   timeoutMs: number,
@@ -431,28 +454,47 @@ function runBinaryAsync(
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      detached: process.platform !== "win32",
+      env: runEnv(),
     });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const kill = () => {
+      try {
+        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    };
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ stdout, stderr, code });
+    };
+    // A child that ignores SIGTERM must not hold the call open, so kill hard and settle here.
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
+      kill();
+      finish(null);
     }, timeoutMs);
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
-      if (stdout.length > MAX_HELP_BYTES) child.kill("SIGTERM");
+      if (stdout.length > MAX_HELP_BYTES) kill();
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
-      if (stderr.length > MAX_HELP_BYTES) child.kill("SIGTERM");
+      if (stderr.length > MAX_HELP_BYTES) kill();
     });
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
     });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
+    child.on("close", finish);
   });
 }
 
@@ -514,13 +556,13 @@ function makeTool(
   binary: string,
   node: CrawlNode,
 ): RepomcpTool {
-  const { path, parsed, help } = node;
+  const { path, parsed } = node;
   const name = toolNameFor(binary, path);
   const pathLabel = path.length > 0 ? path.join(" ") : binary;
   const descSource = parsed.summary ?? `Run ${pathLabel}`;
   const description =
     descSource.length > 500 ? `${descSource.slice(0, 497)}...` : descSource;
-  const mutates = suggestsMutating(path, help, parsed.summary);
+  const mutates = suggestsMutating(path, binary);
 
   return {
     name,
@@ -538,11 +580,11 @@ function makeTool(
 
 export async function crawlCliBinary(
   binary: string,
-  opts?: { depth?: number; timeoutMs?: number },
+  opts?: { depth?: number; timeoutMs?: number; trusted?: boolean },
 ): Promise<AdapterDiscovery> {
   const depth = opts?.depth ?? DEFAULT_DEPTH;
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const resolvedBinary = resolveCliBinary(binary);
+  const resolvedBinary = resolveCliBinary(binary, opts?.trusted);
 
   const nodes = crawlNodes(resolvedBinary, depth, timeoutMs);
   if (nodes.length === 0) {

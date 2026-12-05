@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cliSurface, findDeclaredClis, installCli } from "./cli.js";
 import { loadSpecs, openApiSurface } from "./openapi.js";
@@ -41,7 +41,7 @@ function scanSignals(root: string): Signals {
       const abs = join(dir, e);
       seen++;
       try {
-        if (statSync(abs).isDirectory()) stack.push(abs);
+        if (lstatSync(abs).isDirectory()) stack.push(abs);
         else if (UI_EXT.test(e)) {
           uiFiles++;
           uiTop.add(relative(root, abs).split(/[\\/]/)[0]);
@@ -88,6 +88,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
 
   for (const cli of findDeclaredClis(root)) {
     if (opts.install && !(await cliSurface(cli, root)).executable) {
+      hints.push(`--install ran the repo's own build code for ${cli.bin} (${cli.install.join(" ")}). Only use it on repos you trust.`);
       const r = installCli(cli, root);
       if (!r.ok) hints.push(`Install of ${cli.bin} failed: ${r.output.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
     }
