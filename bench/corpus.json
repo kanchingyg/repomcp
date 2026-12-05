@@ -1716,5 +1716,202 @@
     },
     "niche": true,
     "label": "README: three small python/bash scripts (Finder, Dumper, Extractor)"
+  },
+  {
+    "name": "mitool",
+    "repo": "MiForge/MiTool",
+    "sha": "676a9f707d624b5da5fa66ca8213e6a54a8f6d77",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: a command `mitool` (pip install pymitool), no options documented"
+  },
+  {
+    "name": "macadmin-scripts",
+    "repo": "munki/macadmin-scripts",
+    "sha": "ae5d4a8ae782fb82541c686aa860ad0fa2d42c84",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      15
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: a box of macOS admin scripts (getmacosipsws.py, installinstallmacos.py with --help, munki_bundle_pkg_finder.py)"
+  },
+  {
+    "name": "yoctocolors",
+    "repo": "sindresorhus/yoctocolors",
+    "sha": "a85b98a90e5731914567d8c209e7ec45ac2d24e2",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche2": true,
+    "label": "README: a JS library for terminal colors (import colors from 'yoctocolors')"
+  },
+  {
+    "name": "jupiter-swap-api-client",
+    "repo": "jup-ag/jupiter-swap-api-client",
+    "sha": "fb95cfad9f19ed64c40f455772a6bfc4706d14f6",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche2": true,
+    "label": "README: a Rust client library crate for the Jupiter Swap API"
+  },
+  {
+    "name": "ytcast",
+    "repo": "MarcoLucidi01/ytcast",
+    "sha": "2c04a4a46a2673c7e94ad4d1b22d9ccd5e72a93c",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {
+        "list": true
+      },
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {
+        "list": true
+      },
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: one Go command `ytcast` with -d/-l/-s/-t options; `ytcast -l` lists cached devices"
+  },
+  {
+    "name": "shred-sh",
+    "repo": "MichaelRogerss/Shred",
+    "sha": "98a4896f289528249e4328ccc8c4f9f404316ddd",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: shell utility `shred [-v] [-n N] [-z] [-k] FILE|DIR` (overwrites files)"
+  },
+  {
+    "name": "utm",
+    "repo": "Turbo87/utm",
+    "sha": "fb7dae6482678700626c5e4078ce1f5089068a46",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche2": true,
+    "label": "README: a Python library (utm.from_latlon / utm.to_latlon)"
+  },
+  {
+    "name": "kubetail",
+    "repo": "johanhaleby/kubetail",
+    "sha": "a8172f996f7128e23a573dd9957e7f3b00895559",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: a bash script `kubetail` that tails logs of several pods"
+  },
+  {
+    "name": "me-cleaner",
+    "repo": "corna/me_cleaner",
+    "sha": "41eba87c85a1f0d013790f12b649c2da5b35dcfa",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: a Python script, `python me_cleaner.py -S -O out.bin in.bin`"
+  },
+  {
+    "name": "why-is-node-running",
+    "repo": "mafintosh/why-is-node-running",
+    "sha": "6dff5ee27c0093c8e5a8235bf1bbfbb3c03e18ba",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche2": true,
+    "label": "README: a debug library that also ships a CLI (`why-is-node-running /path/to/file.js`)"
   }
 ]
