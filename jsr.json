@@ -1,6 +1,6 @@
 {
   "name": "@kanchingyg/repomcp",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Turn any repo's API, OpenAPI spec or CLI into MCP tools for AI agents. Inspect, call, or serve a GitHub repo as tools.",
   "license": "MIT",
   "exports": {
