@@ -2089,5 +2089,162 @@
     ],
     "niche3": true,
     "label": "README: a mocha reporter plugin (`--reporter mocha-jenkins-reporter`), a library"
+  },
+  {
+    "name": "tokentap",
+    "repo": "jmuncor/tokentap",
+    "sha": "ac4b8b95a2d930a2215a08df191d4553b6ab44e5",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a live terminal dashboard (`tokentap start` prompts and draws a TUI) and a launcher that wraps another tool (`tokentap claude`); not a set of commands"
+  },
+  {
+    "name": "codex-intel-converter",
+    "repo": "Kvisaz/Codex-Mac-Intel-Converter-Sh",
+    "sha": "15271426d554d9c42e39234831207b691c431f84",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche4": true,
+    "label": "README: one shell script `./build-intel.sh [/path/to/Codex.dmg]` that rebuilds a dmg; the README shows an argument"
+  },
+  {
+    "name": "proxyscraper",
+    "repo": "reservedbytes/proxyscraper",
+    "sha": "bfac9cc50a4d6f9f8d78d84ad85e5ce1dcbd7bbe",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche4": true,
+    "label": "README: a Go command `proxyscraper -t TYPE -o OUT` with a flag table (--type, --output)"
+  },
+  {
+    "name": "response-ready-notifier",
+    "repo": "HuangMath/response-ready-notifier",
+    "sha": "feb94eaac0f990218e26166807a23ae21036558b",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a browser userscript for the ChatGPT web page (Tampermonkey); no command"
+  },
+  {
+    "name": "fusion360-exporter",
+    "repo": "aconz2/Fusion360Exporter",
+    "sha": "7111bfead17add46843cf7b90a42338f4f003604",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a script that runs inside the Fusion 360 GUI (Scripts and Add-Ins, options panel); no command line"
+  },
+  {
+    "name": "tor-relay-scanner-go",
+    "repo": "juev/tor-relay-scanner-go",
+    "sha": "c61cc5bb7e3feaa209b3f3264a22bbe1048b3362",
+    "kind": "cli",
+    "fit": true,
+    "tools": [
+      1,
+      10
+    ],
+    "smoke": {
+      "tool": "@readonly",
+      "args": {},
+      "expect": "\\S"
+    },
+    "real": {
+      "args": {},
+      "expect": "\\S"
+    },
+    "niche4": true,
+    "label": "README: a Go binary run as `./tor-relay-scanner-go` with arguments such as `--torrc --outfile FILE`"
+  },
+  {
+    "name": "freedreno-turnip-ci",
+    "repo": "ilhan-athn7/freedreno_turnip-CI",
+    "sha": "4ff3df904a7f07755201c3efe297f65a60a419d3",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a CI recipe whose product is scheduled releases; `bash ./turnip_builder.sh` takes no options and is a driver build"
+  },
+  {
+    "name": "to-title-case",
+    "repo": "gouch/to-title-case",
+    "sha": "1cd7b8028d61abd79a51d1ed64ffd15107b64fab",
+    "kind": "library",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a JavaScript function `toTitleCase()` imported in a page or in Node; a library"
+  },
+  {
+    "name": "claude-skill-scrapling",
+    "repo": "Cedriccmh/claude-code-skill-scrapling",
+    "sha": "85dd89f5f85a6326712c516bc82f84c2ceb28c19",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a Claude Code skill (SKILL.md, references, templates) to copy into a skills folder; not a command"
+  },
+  {
+    "name": "portainer-ce-without-annoying",
+    "repo": "ngxson/portainer-ce-without-annoying",
+    "sha": "229552cc6b895a05f7acbe0c297b538cadd68c26",
+    "kind": "app",
+    "fit": false,
+    "tools": [
+      0,
+      0
+    ],
+    "niche4": true,
+    "label": "README: a Docker image, a drop-in replacement for portainer-ce; run with docker, no command to call"
   }
 ]

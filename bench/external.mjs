@@ -194,8 +194,8 @@ async function runOne(bin, e, mock) {
 }
 
 export async function runExternal(bin, names = []) {
-  const group = (e) => (e.niche3 ? "niche3" : e.niche2 ? "niche2" : e.niche ? "niche" : e.fresh3 ? "fresh3" : e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
-  const want = process.env.NICHE3 === "1" ? "niche3" : process.env.NICHE2 === "1" ? "niche2" : process.env.NICHE === "1" ? "niche" : process.env.FRESH3 === "1" ? "fresh3" : process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
+  const group = (e) => (e.niche4 ? "niche4" : e.niche3 ? "niche3" : e.niche2 ? "niche2" : e.niche ? "niche" : e.fresh3 ? "fresh3" : e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
+  const want = process.env.NICHE4 === "1" ? "niche4" : process.env.NICHE3 === "1" ? "niche3" : process.env.NICHE2 === "1" ? "niche2" : process.env.NICHE === "1" ? "niche" : process.env.FRESH3 === "1" ? "fresh3" : process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
   fetchAll(names.length ? names : corpus.filter((e) => group(e) === want).map((e) => e.name));
   const mock = await startMock();
   // HOLDOUT=1 runs only the repos that were not looked at while fixing; default runs the tuning set.
