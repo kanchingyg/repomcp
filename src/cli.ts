@@ -34,19 +34,20 @@ Env:   REPOMCP_AUTH, REPOMCP_AUTH_<SCHEME>, REPOMCP_HEADERS='{"X-Key":"..."}', R
 `;
 
 /** Local path or remote target to a directory, plus a default base URL for spec URLs. */
-async function resolveTarget(arg: string | undefined): Promise<{ root: string; baseUrl?: string }> {
+async function resolveTarget(arg: string | undefined): Promise<{ root: string; specUrl?: string }> {
     if (!arg || arg.startsWith("-")) return { root: process.cwd() };
     const local = resolveRepoRootFromArg(arg);
     if (local) return { root: local };
     if (!looksLikeRemoteTarget(arg)) throw new Error(`Not a directory or remote target: ${arg}`);
     const r = await resolveRemoteTarget(arg);
-    return { root: r.localPath, baseUrl: r.kind === "openapi-url" ? new URL(arg).origin : undefined };
+    return { root: r.localPath, specUrl: r.kind === "openapi-url" ? arg : undefined };
 }
 
-function serveOptions(argv: string[], defaultBase?: string): ServeOptions {
+function serveOptions(argv: string[], specUrl?: string): ServeOptions {
     const list = (f: string) => flagValue(argv, f)?.split(",").map((x) => x.trim()).filter(Boolean);
     return {
-        baseUrl: flagValue(argv, "--base-url") ?? defaultBase,
+        baseUrl: flagValue(argv, "--base-url"),
+        specUrl,
         surface: flagValue(argv, "--surface") as SurfaceKind | undefined,
         install: argv.includes("--install"),
         allowWrite: argv.includes("--allow-write"),
@@ -62,8 +63,8 @@ function printJson(v: unknown): void {
 
 async function runAgentCommand(argv: string[]): Promise<void> {
     const [cmd, targetArg, ...rest] = argv;
-    const { root, baseUrl } = await resolveTarget(targetArg);
-    const opts = serveOptions(rest, baseUrl);
+    const { root, specUrl } = await resolveTarget(targetArg);
+    const opts = serveOptions(rest, specUrl);
     if (cmd === "serve") {
         const v = await serve(root, opts);
         if (!v.primary || v.primary.tools.length === 0) {

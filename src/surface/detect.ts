@@ -1,12 +1,15 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { cliSurface, findDeclaredClis, installCli } from "./cli.js";
-import { loadBestSpec, openApiSurface } from "./openapi.js";
+import { loadSpecs, openApiSurface } from "./openapi.js";
+import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface } from "./routes.js";
 import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
 
 export type DetectOptions = {
   baseUrl?: string;
+  /** URL the spec was downloaded from; resolves relative servers. */
+  specUrl?: string;
   /** Force a surface instead of the automatic pick. */
   surface?: SurfaceKind;
   /** Install declared CLIs that are not on PATH (uv/npm/cargo/go). */
@@ -74,8 +77,10 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   const signals = scanSignals(root);
   const isApp = signals.uiFiles >= 15 || (signals.uiDeps.length > 0 && signals.uiFiles >= 5);
 
-  const spec = loadBestSpec(root);
-  if (spec && spec.operations.length) surfaces.push(openApiSurface(spec, root, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }));
+  const [spec, ...otherSpecs] = loadSpecs(root).filter((s) => s.operations.length);
+  if (spec) surfaces.push(openApiSurface(spec, root, { baseUrl: opts.baseUrl, specUrl: opts.specUrl, fetchImpl: opts.fetchImpl }));
+  for (const o of otherSpecs)
+    skipped.push({ kind: "openapi", source: relative(root, o.file), why: `another spec (${o.operations.length} operations${o.title ? `, ${o.title}` : ""}); point repomcp at its folder to serve it` });
 
   for (const cli of findDeclaredClis(root)) {
     if (opts.install && !(await cliSurface(cli, root)).executable) {
@@ -93,6 +98,8 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     const routes = await findStaticRoutes(root);
     if (routes.length) skipped.push({ kind: "routes", source: `${routes.length} routes`, why: "backend for the app's own screens, not a public interface (force with --surface routes)" });
   }
+
+  surfaces.forEach(refineSurface);
 
   const pick = (k: SurfaceKind) => surfaces.find((s) => s.kind === k && (s.tools.length > 0 || !s.executable));
   let primary: Surface | undefined;

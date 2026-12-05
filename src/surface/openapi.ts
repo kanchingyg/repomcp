@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { closeSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
@@ -13,6 +13,8 @@ type Param = {
   required?: boolean;
   description?: string;
   schema?: Obj;
+  /** Separator when an array is sent in one value (Swagger 2 csv/ssv/pipes, OpenAPI explode:false). */
+  joiner?: string;
 };
 
 type SecurityScheme = {
@@ -31,6 +33,8 @@ export type OpenApiOperation = {
   params: Param[];
   bodySchema?: Obj;
   bodyRequired: boolean;
+  /** Media type the body is sent as. */
+  bodyType?: string;
   needsAuth: boolean;
   tags: string[];
 };
@@ -49,6 +53,24 @@ const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", 
 const SPEC_NAME = /^(openapi|swagger|api-?spec|api)([.-][\w.-]*)?\.(json|ya?ml)$/i;
 const MAX_FILES = 6000;
 const MAX_SPEC_BYTES = 8 * 1024 * 1024;
+const MAX_SNIFF_BYTES = 4 * 1024 * 1024;
+const DATA_FILE = /\.(json|ya?ml)$/i;
+const SPEC_KEY = /(^|\n)\s*"?(openapi|swagger)"?\s*:\s*"?[23]/;
+
+/** Any json/yaml whose head declares an openapi/swagger version, whatever its name. */
+export function looksLikeSpec(abs: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(abs, "r");
+    const buf = Buffer.alloc(4096);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return SPEC_KEY.test(buf.toString("utf8", 0, n));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /** Find candidate spec files: conventional names anywhere, test fixtures last. */
 export function findSpecFiles(root: string): string[] {
@@ -74,10 +96,10 @@ export function findSpecFiles(root: string): string[] {
       }
       seen++;
       if (st.isDirectory()) stack.push(abs);
-      else if (SPEC_NAME.test(e) && st.size <= MAX_SPEC_BYTES) out.push(abs);
+      else if (SPEC_NAME.test(e) ? st.size <= MAX_SPEC_BYTES : DATA_FILE.test(e) && st.size <= MAX_SNIFF_BYTES && looksLikeSpec(abs)) out.push(abs);
     }
   }
-  const rank = (p: string) => (/(^|\/)(tests?|fixtures?|__tests__|examples?)\//i.test(relative(root, p)) ? 1 : 0);
+  const rank = (p: string) => (/(^|\/)(tests?|fixtures?|__tests__|examples?|samples?|node_modules)\//i.test(relative(root, p)) ? 1 : 0);
   return out.sort((a, b) => rank(a) - rank(b) || a.length - b.length);
 }
 
@@ -91,31 +113,69 @@ export function parseSpecText(text: string): Obj | null {
   return null;
 }
 
-function resolveRef(doc: Obj, ref: string): unknown {
-  if (!ref.startsWith("#/")) return undefined;
+function resolvePointer(doc: unknown, frag: string): unknown {
   let cur: unknown = doc;
-  for (const raw of ref.slice(2).split("/")) {
-    const part = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+  if (!frag || frag === "/") return cur;
+  for (const raw of frag.replace(/^\//, "").split("/")) {
+    const part = decodeURIComponent(raw).replace(/~1/g, "/").replace(/~0/g, "~");
     if (!cur || typeof cur !== "object") return undefined;
     cur = (cur as Obj)[part];
   }
   return cur;
 }
 
-/** Inline local $refs with a depth cap so recursive schemas terminate. */
-export function deref(doc: Obj, value: unknown, depth = 0, stack: string[] = []): unknown {
-  if (Array.isArray(value)) return value.map((v) => deref(doc, v, depth, stack));
+/** Where a spec's refs live: its file, the repo root it must stay inside, and parsed files seen so far. */
+export type RefCtx = { file: string; root: string; cache: Map<string, Obj | null> };
+
+function loadRefFile(abs: string, ctx: RefCtx): Obj | null {
+  if (ctx.cache.has(abs)) return ctx.cache.get(abs)!;
+  let doc: Obj | null = null;
+  try {
+    if (statSync(abs).size <= MAX_SPEC_BYTES) {
+      const text = readFileSync(abs, "utf8");
+      doc = (text.trimStart().startsWith("{") || /\.json$/i.test(abs) ? JSON.parse(text) : parseYaml(text)) as Obj;
+    }
+  } catch {
+    /* unreadable ref target */
+  }
+  ctx.cache.set(abs, doc);
+  return doc;
+}
+
+/** Inline $refs (local, or relative files inside the repo) with a depth cap so recursive schemas terminate. */
+export function deref(doc: Obj, value: unknown, depth = 0, stack: string[] = [], ctx?: RefCtx): unknown {
+  if (Array.isArray(value)) return value.map((v) => deref(doc, v, depth, stack, ctx));
   if (!value || typeof value !== "object") return value;
   const o = value as Obj;
   if (typeof o.$ref === "string") {
     const ref = o.$ref;
-    if (depth > 8 || stack.includes(ref)) return { type: "object", description: `(recursive ${ref.split("/").pop()})` };
-    return deref(doc, resolveRef(doc, ref) ?? {}, depth + 1, [...stack, ref]);
+    const [filePart, frag = ""] = ref.split("#");
+    let targetDoc = doc;
+    let target: unknown;
+    let nextCtx = ctx;
+    let key = ref;
+    if (filePart) {
+      if (!ctx || /^[a-z]+:/i.test(filePart)) return { description: `(external ${ref})` };
+      const abs = resolve(dirname(ctx.file), filePart);
+      if (abs !== ctx.root && !abs.startsWith(ctx.root + sep)) return { description: `(ref outside repo ${ref})` };
+      const loaded = loadRefFile(abs, ctx);
+      if (!loaded) return {};
+      targetDoc = loaded;
+      nextCtx = { ...ctx, file: abs };
+      key = `${abs}#${frag}`;
+      target = resolvePointer(loaded, frag);
+    } else target = resolvePointer(doc, frag);
+    if (depth > 8 || stack.includes(key)) return { type: "object", description: `(recursive ${ref.split("/").pop()})` };
+    return deref(targetDoc, target ?? {}, depth + 1, [...stack, key], nextCtx);
   }
   const out: Obj = {};
   for (const [k, v] of Object.entries(o)) {
+    if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = Object.fromEntries(Object.entries(v as Obj).map(([pk, pv]) => [pk, deref(doc, pv, depth, stack, ctx)]));
+      continue;
+    }
     if (k === "example" || k === "examples" || k === "xml" || k === "externalDocs") continue;
-    out[k] = deref(doc, v, depth, stack);
+    out[k] = deref(doc, v, depth, stack, ctx);
   }
   return out;
 }
@@ -158,16 +218,36 @@ function securitySchemes(doc: Obj): SecurityScheme[] {
   }));
 }
 
-function servers(doc: Obj): string[] {
-  const list = (doc.servers as Obj[] | undefined)?.map((s) => String(s.url ?? "")).filter(Boolean) ?? [];
+const SWAGGER_JOIN: Record<string, string> = { csv: ",", ssv: " ", tsv: "\t", pipes: "|" };
+
+/** Server URLs with {variables} replaced by their default (or first enum value). */
+export function servers(doc: Obj): string[] {
+  const list = ((doc.servers as Obj[] | undefined) ?? [])
+    .map((s) => {
+      const vars = (s.variables ?? {}) as Record<string, Obj>;
+      return String(s.url ?? "").replace(/\{(\w+)\}/g, (m, v: string) => String(vars[v]?.default ?? (vars[v]?.enum as unknown[] | undefined)?.[0] ?? m));
+    })
+    .filter(Boolean);
   if (!list.length && typeof doc.host === "string") {
     const scheme = (doc.schemes as string[] | undefined)?.[0] ?? "https";
     list.push(`${scheme}://${doc.host}${(doc.basePath as string) ?? ""}`);
-  }
+  } else if (!list.length && typeof doc.basePath === "string") list.push(doc.basePath);
   return list;
 }
 
-export function extractOperations(doc: Obj, file: string): OpenApiDoc {
+/** A parameter's JSON schema: OpenAPI 3 nests it under `schema`, Swagger 2 puts type/enum/default on the parameter. */
+function paramSchema(p: Param & Obj): Obj {
+  if (p.schema) return p.schema;
+  const out: Obj = {};
+  for (const k of ["type", "format", "enum", "default", "items", "minimum", "maximum", "minLength", "maxLength", "pattern", "minItems", "maxItems"]) if (p[k] !== undefined) out[k] = p[k];
+  if (out.type === "file") out.type = "string";
+  return Object.keys(out).length ? out : { type: "string" };
+}
+
+const BODY_PREFERENCE = [/json/i, /x-www-form-urlencoded/i, /multipart/i, /./];
+
+export function extractOperations(doc: Obj, file: string, root = dirname(file)): OpenApiDoc {
+  const ctx: RefCtx = { file, root: resolve(root), cache: new Map() };
   const schemes = securitySchemes(doc);
   const authHeaders = new Set(schemes.filter((s) => s.in === "header" && s.name).map((s) => s.name!.toLowerCase()));
   authHeaders.add("authorization");
@@ -175,32 +255,52 @@ export function extractOperations(doc: Obj, file: string): OpenApiDoc {
   const paths = (doc.paths ?? {}) as Record<string, Obj>;
   const ops: OpenApiOperation[] = [];
   const used = new Set<string>();
+  const d = (v: unknown) => deref(doc, v, 0, [], ctx);
 
-  for (const [path, item] of Object.entries(paths)) {
+  for (const [path, rawItem] of Object.entries(paths)) {
+    const item = (rawItem && "$ref" in rawItem ? d(rawItem) : rawItem) as Obj;
     if (!item || typeof item !== "object") continue;
-    const shared = ((item.parameters as unknown[]) ?? []).map((p) => deref(doc, p) as Param);
+    const shared = ((item.parameters as unknown[]) ?? []).map(d) as (Param & Obj)[];
     for (const method of METHODS) {
       const op = item[method] as Obj | undefined;
       if (!op || typeof op !== "object") continue;
-      const own = ((op.parameters as unknown[]) ?? []).map((p) => deref(doc, p) as Param);
-      const byKey = new Map<string, Param>();
+      const own = ((op.parameters as unknown[]) ?? []).map(d) as (Param & Obj)[];
+      const byKey = new Map<string, Param & Obj>();
       for (const p of [...shared, ...own]) if (p?.name && p.in) byKey.set(`${p.in}:${p.name}`, p);
-      const params = [...byKey.values()].filter(
-        (p) => p.in !== "cookie" && !(p.in === "header" && authHeaders.has(p.name.toLowerCase())),
-      );
-      // Swagger 2 body parameter
+      const all = [...byKey.values()];
+      const params = all
+        .filter((p) => !["cookie", "body", "formData"].includes(p.in as string) && !(p.in === "header" && authHeaders.has(p.name.toLowerCase())))
+        .map((p) => {
+          const schema = paramSchema(p);
+          const joiner = p.explode === false ? "," : p.collectionFormat ? SWAGGER_JOIN[p.collectionFormat as string] : !p.schema && schema.type === "array" ? "," : undefined;
+          return { ...p, schema, ...(joiner ? { joiner } : {}) } as Param;
+        });
       let bodySchema: Obj | undefined;
       let bodyRequired = false;
-      const swaggerBody = [...byKey.values()].find((p) => (p.in as string) === "body") as (Param & { schema?: Obj }) | undefined;
+      let bodyType: string | undefined;
+      const swaggerBody = all.find((p) => (p.in as string) === "body");
+      const formParams = all.filter((p) => (p.in as string) === "formData");
+      const consumes = (op.consumes ?? doc.consumes) as string[] | undefined;
       if (swaggerBody) {
         bodySchema = swaggerBody.schema;
         bodyRequired = Boolean(swaggerBody.required);
+        bodyType = consumes?.find((c) => /json/i.test(c)) ?? consumes?.[0] ?? "application/json";
+      } else if (formParams.length) {
+        bodySchema = {
+          type: "object",
+          properties: Object.fromEntries(formParams.map((p) => [p.name, { ...paramSchema(p), ...(p.type === "file" ? { format: "binary" } : {}), ...(p.description ? { description: p.description } : {}) }])),
+          required: formParams.filter((p) => p.required).map((p) => p.name),
+        };
+        bodyRequired = formParams.some((p) => p.required);
+        bodyType = formParams.some((p) => p.type === "file") || consumes?.some((c) => /multipart/i.test(c)) ? "multipart/form-data" : "application/x-www-form-urlencoded";
       }
-      const rb = deref(doc, op.requestBody) as Obj | undefined;
+      const rb = d(op.requestBody) as Obj | undefined;
       if (rb?.content && typeof rb.content === "object") {
         const content = rb.content as Record<string, Obj>;
-        const json = Object.entries(content).find(([ct]) => /json/i.test(ct)) ?? Object.entries(content)[0];
-        bodySchema = (json?.[1]?.schema as Obj) ?? { type: "object" };
+        const types = Object.keys(content);
+        const pick = BODY_PREFERENCE.map((re) => types.find((t) => re.test(t))).find(Boolean);
+        bodyType = pick ?? "application/json";
+        bodySchema = (pick && (content[pick]?.schema as Obj)) || { type: "object" };
         bodyRequired = Boolean(rb.required);
       }
       let name = operationToolName(method, path, op.operationId as string | undefined);
@@ -212,9 +312,10 @@ export function extractOperations(doc: Obj, file: string): OpenApiDoc {
         method,
         path,
         summary,
-        params: params.filter((p) => (p.in as string) !== "body"),
+        params,
         bodySchema,
         bodyRequired,
+        bodyType,
         needsAuth: Array.isArray(op.security) ? (op.security as unknown[]).length > 0 : globalSec,
         tags: (op.tags as string[]) ?? [],
       });
@@ -241,6 +342,12 @@ function dropFormatVariants(ops: OpenApiOperation[]): OpenApiOperation[] {
   });
 }
 
+function bodyHelp(type = "application/json"): string {
+  if (/multipart/i.test(type)) return "Form fields as an object. A file field takes {filename, content} (text) or {filename, content_base64}.";
+  if (/urlencoded/i.test(type)) return "Form fields as an object (sent as application/x-www-form-urlencoded).";
+  return /json/i.test(type) ? "JSON request body" : `Request body (${type})`;
+}
+
 function inputSchemaFor(op: OpenApiOperation): JsonSchema {
   const properties: Record<string, JsonSchemaProperty> = {};
   const required: string[] = [];
@@ -254,7 +361,7 @@ function inputSchemaFor(op: OpenApiOperation): JsonSchema {
   }
   if (op.bodySchema) {
     const body = { ...op.bodySchema } as JsonSchemaProperty;
-    body.description = (body.description as string | undefined) ?? "JSON request body";
+    body.description = (body.description as string | undefined) ?? bodyHelp(op.bodyType);
     properties.body = body;
     if (op.bodyRequired) required.push("body");
   }
@@ -299,11 +406,36 @@ export function applyAuth(
   return undefined;
 }
 
+const scalar = (v: unknown): string => (typeof v === "object" && v !== null ? JSON.stringify(v) : String(v));
+
+export function formEncode(o: Obj): URLSearchParams {
+  const out = new URLSearchParams();
+  for (const [k, v] of Object.entries(o)) {
+    if (v === undefined || v === null) continue;
+    if (Array.isArray(v)) v.forEach((x) => out.append(k, scalar(x)));
+    else out.set(k, scalar(v));
+  }
+  return out;
+}
+
+export function multipart(o: Obj): FormData {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(o)) {
+    if (v === undefined || v === null) continue;
+    const file = v as { filename?: string; content?: string; content_base64?: string };
+    if (typeof v === "object" && !Array.isArray(v) && file.filename && (file.content !== undefined || file.content_base64 !== undefined)) {
+      const bytes = file.content_base64 !== undefined ? Buffer.from(file.content_base64, "base64") : Buffer.from(file.content ?? "");
+      fd.append(k, new Blob([bytes]), file.filename);
+    } else (Array.isArray(v) ? v : [v]).forEach((x) => fd.append(k, scalar(x)));
+  }
+  return fd;
+}
+
 export function buildRequest(
   op: OpenApiOperation,
   args: Record<string, unknown>,
   baseUrl: string,
-): { url: string; init: { method: string; headers: Record<string, string>; body?: string }; query: URLSearchParams } {
+): { url: string; init: { method: string; headers: Record<string, string>; body?: string | FormData }; query: URLSearchParams } {
   let path = op.path;
   const query = new URLSearchParams();
   const headers: Record<string, string> = { accept: "application/json, text/plain;q=0.9, */*;q=0.5" };
@@ -315,14 +447,29 @@ export function buildRequest(
     }
     if (p.in === "path") path = path.replace(`{${p.name}}`, encodeURIComponent(String(v)));
     else if (p.in === "query") {
-      if (Array.isArray(v)) v.forEach((x) => query.append(p.name, String(x)));
+      if (Array.isArray(v)) {
+        if (p.joiner) query.set(p.name, v.join(p.joiner));
+        else v.forEach((x) => query.append(p.name, String(x)));
+      }
       else query.set(p.name, typeof v === "object" ? JSON.stringify(v) : String(v));
     } else if (p.in === "header") headers[p.name] = String(v);
   }
-  let body: string | undefined;
+  let body: string | FormData | undefined;
   if (args.body !== undefined && op.bodySchema) {
-    body = typeof args.body === "string" ? args.body : JSON.stringify(args.body);
-    headers["content-type"] = "application/json";
+    const type = op.bodyType ?? "application/json";
+    const raw = args.body;
+    if (typeof raw === "string" || typeof raw !== "object" || raw === null) {
+      body = String(raw);
+      headers["content-type"] = type;
+    } else if (/urlencoded/i.test(type)) {
+      body = formEncode(raw as Obj).toString();
+      headers["content-type"] = type;
+    } else if (/multipart/i.test(type)) {
+      body = multipart(raw as Obj);
+    } else {
+      body = JSON.stringify(raw);
+      headers["content-type"] = /json/i.test(type) ? type : "application/json";
+    }
   }
   const url = baseUrl.replace(/\/+$/, "") + path;
   return { url, init: { method: op.method.toUpperCase(), headers, ...(body ? { body } : {}) }, query };
@@ -372,18 +519,26 @@ function makeHandler(op: OpenApiOperation, api: OpenApiDoc, baseUrl: string | un
   };
 }
 
-export function resolveBaseUrl(api: OpenApiDoc, override?: string): string | undefined {
+/** Base URL: explicit override, env, an absolute server, or a relative server resolved against the URL the spec came from. */
+export function resolveBaseUrl(api: OpenApiDoc, override?: string, specUrl?: string): string | undefined {
   if (override) return override;
   if (process.env.REPOMCP_BASE_URL) return process.env.REPOMCP_BASE_URL;
-  return api.servers.find((s) => /^https?:\/\//i.test(s));
+  const abs = api.servers.find((s) => /^https?:\/\//i.test(s));
+  if (abs) return abs;
+  if (!specUrl) return undefined;
+  try {
+    return new URL(api.servers[0] ?? "/", specUrl).href.replace(/\/$/, "");
+  } catch {
+    return undefined;
+  }
 }
 
 export function openApiSurface(
   api: OpenApiDoc,
   root: string,
-  opts: { baseUrl?: string; fetchImpl?: typeof fetch } = {},
+  opts: { baseUrl?: string; specUrl?: string; fetchImpl?: typeof fetch } = {},
 ): Surface {
-  const baseUrl = resolveBaseUrl(api, opts.baseUrl);
+  const baseUrl = resolveBaseUrl(api, opts.baseUrl, opts.specUrl);
   const fetchImpl = opts.fetchImpl ?? fetch;
   const tools: RepomcpTool[] = [];
   const handlers: Record<string, ToolHandler> = {};
@@ -406,7 +561,7 @@ export function openApiSurface(
     handlers[op.tool] = makeHandler(op, api, baseUrl, fetchImpl);
   }
   const notes: string[] = [];
-  if (!baseUrl) notes.push("No absolute server URL in the spec: calls need --base-url or REPOMCP_BASE_URL.");
+  if (!baseUrl) notes.push(`No absolute server URL in the spec${api.servers[0] ? ` (it declares "${api.servers[0]}")` : ""}: calls need --base-url or REPOMCP_BASE_URL.`);
   if (api.schemes.length) notes.push(`Auth schemes: ${api.schemes.map((s) => `${s.key} (${s.type}${s.name ? ` ${s.in}:${s.name}` : ""}${s.scheme ? ` ${s.scheme}` : ""})`).join(", ")}. Credential from REPOMCP_AUTH or REPOMCP_AUTH_<SCHEME>.`);
   return {
     kind: "openapi",
@@ -422,9 +577,10 @@ export function openApiSurface(
   };
 }
 
-/** Best spec in a repo: the parseable one with the most operations. */
-export function loadBestSpec(root: string): OpenApiDoc | null {
-  let best: OpenApiDoc | null = null;
+/** Every parseable spec in a repo, best first: outside test/example dirs, then most operations. */
+export function loadSpecs(root: string): OpenApiDoc[] {
+  const isFixture = (f: string) => /(^|\/)(tests?|fixtures?|__tests__|examples?|samples?)\//i.test(relative(root, f));
+  const specs: OpenApiDoc[] = [];
   for (const file of findSpecFiles(root)) {
     let text: string;
     try {
@@ -433,9 +589,11 @@ export function loadBestSpec(root: string): OpenApiDoc | null {
       continue;
     }
     const doc = parseSpecText(text);
-    if (!doc) continue;
-    const api = extractOperations(doc, file);
-    if (!best || api.operations.length > best.operations.length) best = api;
+    if (doc) specs.push(extractOperations(doc, file, root));
   }
-  return best;
+  return specs.sort((a, b) => Number(isFixture(a.file)) - Number(isFixture(b.file)) || b.operations.length - a.operations.length);
+}
+
+export function loadBestSpec(root: string): OpenApiDoc | null {
+  return loadSpecs(root)[0] ?? null;
 }
