@@ -1,0 +1,37 @@
+import type { RepomcpTool } from "../types.js";
+import type { ToolHandler } from "../adapters/types.js";
+
+/** A machine interface a repo exposes. Each surface brings its own tools. */
+export type SurfaceKind = "openapi" | "routes" | "cli" | "library";
+
+export type Surface = {
+  kind: SurfaceKind;
+  /** Where it was found: spec file, manifest, binary name. */
+  source: string;
+  label: string;
+  confidence: "high" | "medium" | "low";
+  /** True when tools actually run (not just describe a call). */
+  executable: boolean;
+  baseUrl?: string;
+  auth?: string[];
+  tools: RepomcpTool[];
+  handlers: Record<string, ToolHandler>;
+  notes: string[];
+};
+
+/** What a repo is, from an MCP point of view. */
+export type RepoKind = "api" | "cli" | "library" | "app" | "unknown";
+
+export type Verdict = {
+  root: string;
+  kind: RepoKind;
+  /** Whether turning this repo into an MCP makes sense. */
+  fit: boolean;
+  reason: string;
+  surfaces: Surface[];
+  /** Surface the server uses by default. */
+  primary?: Surface;
+  /** Surfaces found but not served by default, with why. */
+  skipped: { kind: SurfaceKind; source: string; why: string }[];
+  hints: string[];
+};

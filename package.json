@@ -55,5 +55,8 @@
     "ai-agents",
     "ollama",
     "developer-tools"
-  ]
+  ],
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
 }

@@ -1,0 +1,140 @@
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { cliSurface, findDeclaredClis, installCli } from "./cli.js";
+import { loadBestSpec, openApiSurface } from "./openapi.js";
+import { findStaticRoutes, routesSurface } from "./routes.js";
+import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
+
+export type DetectOptions = {
+  baseUrl?: string;
+  /** Force a surface instead of the automatic pick. */
+  surface?: SurfaceKind;
+  /** Install declared CLIs that are not on PATH (uv/npm/cargo/go). */
+  install?: boolean;
+  fetchImpl?: typeof fetch;
+};
+
+const UI_EXT = /\.(tsx|jsx|vue|svelte|astro)$/i;
+const UI_DEPS = ["react", "react-dom", "vue", "svelte", "@sveltejs/kit", "astro", "next", "nuxt", "solid-js", "@angular/core", "expo", "react-native", "electron", "@tauri-apps/api", "preact"];
+const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "target", ".wrangler", "vendor", "coverage"]);
+
+type Signals = { uiFiles: number; uiDeps: string[]; libEntry?: string };
+
+function scanSignals(root: string): Signals {
+  let uiFiles = 0;
+  let seen = 0;
+  const stack = [root];
+  while (stack.length && seen < 8000) {
+    const dir = stack.pop()!;
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (SKIP.has(e) || e.startsWith(".")) continue;
+      const abs = join(dir, e);
+      seen++;
+      try {
+        if (statSync(abs).isDirectory()) stack.push(abs);
+        else if (UI_EXT.test(e)) uiFiles++;
+      } catch {
+        /* skip */
+      }
+    }
+  }
+  const uiDeps: string[] = [];
+  let libEntry: string | undefined;
+  const pkgPath = join(root, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as Record<string, unknown>;
+      const deps = { ...(pkg.dependencies as object), ...(pkg.devDependencies as object) } as Record<string, string>;
+      uiDeps.push(...UI_DEPS.filter((d) => d in deps));
+      if ((pkg.exports || pkg.main || pkg.module) && !pkg.private) libEntry = "package.json";
+    } catch {
+      /* bad json */
+    }
+  }
+  if (!libEntry && existsSync(join(root, "pyproject.toml"))) libEntry = "pyproject.toml";
+  if (!libEntry && existsSync(join(root, "Cargo.toml")) && existsSync(join(root, "src", "lib.rs"))) libEntry = "Cargo.toml";
+  return { uiFiles, uiDeps, libEntry };
+}
+
+/**
+ * Decide what a repo is and which of its machine interfaces to serve.
+ * Order of trust: OpenAPI spec > declared CLI > scanned routes. GUI apps without
+ * a spec or CLI are not a fit: their routes are a backend for their own screens.
+ */
+export async function detectRepo(root: string, opts: DetectOptions = {}): Promise<Verdict> {
+  const surfaces: Surface[] = [];
+  const skipped: Verdict["skipped"] = [];
+  const hints: string[] = [];
+  const signals = scanSignals(root);
+  const isApp = signals.uiFiles >= 15 || (signals.uiDeps.length > 0 && signals.uiFiles >= 5);
+
+  const spec = loadBestSpec(root);
+  if (spec && spec.operations.length) surfaces.push(openApiSurface(spec, root, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }));
+
+  for (const cli of findDeclaredClis(root)) {
+    if (opts.install && !(await cliSurface(cli, root)).executable) {
+      const r = installCli(cli, root);
+      if (!r.ok) hints.push(`Install of ${cli.bin} failed: ${r.output.split("\n").filter(Boolean).pop() ?? "unknown error"}`);
+    }
+    surfaces.push(await cliSurface(cli, root));
+  }
+
+  const wantRoutes = opts.surface === "routes" || (!surfaces.some((s) => s.kind === "openapi") && !isApp);
+  if (wantRoutes) {
+    const routes = await findStaticRoutes(root);
+    if (routes.length) surfaces.push(routesSurface(routes, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }));
+  } else if (isApp && !spec) {
+    const routes = await findStaticRoutes(root);
+    if (routes.length) skipped.push({ kind: "routes", source: `${routes.length} routes`, why: "backend for the app's own screens, not a public interface (force with --surface routes)" });
+  }
+
+  const pick = (k: SurfaceKind) => surfaces.find((s) => s.kind === k && (s.tools.length > 0 || !s.executable));
+  let primary: Surface | undefined;
+  if (opts.surface) primary = surfaces.find((s) => s.kind === opts.surface);
+  else primary = pick("openapi") ?? surfaces.find((s) => s.kind === "cli" && s.tools.length) ?? pick("cli") ?? pick("routes");
+
+  for (const s of surfaces) {
+    if (s === primary) continue;
+    const why =
+      primary?.kind === "openapi" && s.kind === "cli"
+        ? "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)"
+        : `not the primary surface (use --surface ${s.kind})`;
+    skipped.push({ kind: s.kind, source: s.source, why });
+  }
+
+  let kind: RepoKind;
+  let fit: boolean;
+  let reason: string;
+  if (primary?.kind === "openapi" || primary?.kind === "routes") {
+    kind = "api";
+    fit = true;
+    reason = primary.kind === "openapi" ? `HTTP API with an OpenAPI spec (${primary.tools.length} operations).` : `HTTP routes found by scanning code (${primary.tools.length}); no spec, so expect gaps.`;
+  } else if (primary?.kind === "cli") {
+    kind = "cli";
+    fit = true;
+    reason = primary.tools.length ? `Command-line tool with ${primary.tools.length} commands.` : "Command-line tool, not installed yet.";
+  } else if (isApp) {
+    kind = "app";
+    fit = false;
+    reason = `GUI app (${signals.uiFiles} UI files${signals.uiDeps.length ? `, ${signals.uiDeps.join(", ")}` : ""}) with no API spec or CLI. An MCP over its screens makes no sense; give it an OpenAPI spec or a CLI first.`;
+  } else if (signals.libEntry) {
+    kind = "library";
+    fit = false;
+    reason = `Looks like a library (${signals.libEntry}) with no CLI or HTTP interface. Library calls are not served yet.`;
+  } else {
+    kind = "unknown";
+    fit = false;
+    reason = "No machine interface found (no OpenAPI spec, no declared CLI, no HTTP routes).";
+  }
+
+  if (primary && !primary.executable) hints.push(...primary.notes);
+  if (kind === "api" && primary?.kind === "routes") hints.push("Add an OpenAPI spec (openapi.json/yaml) to get exact parameters.");
+
+  return { root, kind, fit, reason, surfaces, primary, skipped, hints };
+}
