@@ -128,6 +128,17 @@ export type McpOptions = {
   instructions?: string;
 };
 
+/** Annotations the MCP spec does not already imply: read-only means no destructive/idempotent hints, and the rest drop their defaults. */
+export function slimAnnotations(a?: RepomcpTool["annotations"]): RepomcpTool["annotations"] | undefined {
+  if (!a) return undefined;
+  if (a.readOnlyHint) return { readOnlyHint: true, ...(a.openWorldHint === false ? { openWorldHint: false } : {}) };
+  const out: NonNullable<RepomcpTool["annotations"]> = {};
+  if (a.destructiveHint === false) out.destructiveHint = false;
+  if (a.idempotentHint) out.idempotentHint = true;
+  if (a.openWorldHint === false) out.openWorldHint = false;
+  return Object.keys(out).length ? out : undefined;
+}
+
 const toolResult = (text: string, isError = false) => ({ content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) });
 
 async function callTool(params: NonNullable<JsonRpcMessage["params"]>, o: McpOptions): Promise<Record<string, unknown>> {
@@ -213,7 +224,7 @@ export async function handleRpc(msg: JsonRpcMessage, o: McpOptions): Promise<Jso
     case "ping":
       return done({});
     case "tools/list":
-      return done({ tools: (o.listedTools ?? o.tools).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations })) });
+      return done({ tools: (o.listedTools ?? o.tools).map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: slimAnnotations(t.annotations) })) });
     case "tools/call":
       if (!params || typeof params.name !== "string") return fail(-32602, "tools/call needs params.name");
       return done(await callTool(params, o));

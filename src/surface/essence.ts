@@ -33,6 +33,13 @@ function cleanSchema(schema: JsonSchema): JsonSchema {
         const p = { ...v } as Record<string, unknown>;
         delete p.title;
         for (const key of Object.keys(p)) if (p[key] === undefined || p[key] === "") delete p[key];
+        if (typeof p.description === "string" && /^Positional: /.test(p.description)) delete p.description;
+        // An optional parameter can simply be left out, so "X or null" is just X.
+        const any = p.anyOf as { type?: string }[] | undefined;
+        if (Array.isArray(any) && any.length === 2 && !(schema.required ?? []).includes(k) && any.some((a) => a.type === "null")) {
+          delete p.anyOf;
+          Object.assign(p, any.find((a) => a.type !== "null"));
+        }
         return [k, p];
       }),
   ) as JsonSchema["properties"];

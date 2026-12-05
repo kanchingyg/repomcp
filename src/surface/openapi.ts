@@ -1,9 +1,13 @@
 import { closeSync, lstatSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { createRequire } from "node:module";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import type { Surface } from "./types.js";
+
+// yaml costs ~30ms to load and most repos ship JSON or no spec, so load it on first use.
+let yamlLib: typeof import("yaml") | undefined;
+const parseYaml = (text: string): unknown => (yamlLib ??= createRequire(import.meta.url)("yaml") as typeof import("yaml")).parse(text);
 
 type Obj = Record<string, unknown>;
 

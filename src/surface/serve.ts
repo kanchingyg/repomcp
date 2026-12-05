@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setGuards, startMcpServer, type McpOptions } from "../bridge.js";
 import { createGuard } from "../guard.js";
-import { isLoopbackHost, newToken, startHttp } from "../http.js";
 import { snippet, planRemote, TOKEN_ENV } from "../agent/add.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
@@ -163,6 +162,7 @@ function mcpOptions(toolset: NonNullable<Awaited<ReturnType<typeof prepare>>["to
 export async function serveHttp(root: string, opts: ServeOptions, http: HttpServeOptions): Promise<Verdict> {
   const { verdict, toolset, instructions } = await prepare(root, opts);
   if (!toolset || !verdict.primary) return verdict;
+  const { isLoopbackHost, newToken, startHttp } = await import("../http.js");
   const host = http.host ?? "127.0.0.1";
   const generated = !http.token && !isLoopbackHost(host);
   const token = http.token ?? (generated ? newToken() : undefined);
