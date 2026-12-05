@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import type { JsonSchema, RepomcpTool } from "../types.js";
 import type { AdapterDiscovery, ToolHandler } from "./types.js";
+import { addNote, exampleSuffix, type Example } from "../surface/examples.js";
 
 export type ParsedCliFlag = {
   /** Stable property name for JSON schema / handler */
@@ -19,6 +20,8 @@ export type ParsedCliFlag = {
   enumValues?: string[];
   positional?: boolean;
   optional?: boolean;
+  /** A global option of a parent command: it goes before the subcommand word (`tool --profile dev status`). */
+  before?: boolean;
 };
 
 export type ParsedHelp = {
@@ -547,6 +550,7 @@ export function buildArgv(
   parsed: ParsedHelp,
   args: Record<string, unknown>,
 ): string[] {
+  const lead: string[] = [];
   const argv: string[] = [...path];
   const positionalValues: string[] = [];
 
@@ -560,13 +564,15 @@ export function buildArgv(
     if (f.positional) continue;
     const v = args[f.name];
     if (v === undefined || v === null) continue;
+    // Options of a parent command (argparse, click, commander) are only accepted before the subcommand word.
+    const out = f.before ? lead : argv;
 
     if (f.takesValue && !f.negatable) {
       const long = f.long;
-      if (long) argv.push(`--${long}=${String(v)}`);
+      if (long) out.push(`--${long}=${String(v)}`);
       else if (f.short) {
         if (String(v).startsWith("-")) throw new Error(`Value for -${f.short} must not start with "-"`);
-        argv.push(`-${f.short}`, String(v));
+        out.push(`-${f.short}`, String(v));
       }
       continue;
     }
@@ -575,17 +581,17 @@ export function buildArgv(
     const long = f.long ?? f.short;
     if (!long) continue;
     if (f.negatable) {
-      if (truthy) argv.push(`--${long}`);
-      else argv.push(`--no-${long}`);
+      if (truthy) out.push(`--${long}`);
+      else out.push(`--no-${long}`);
     } else if (truthy) {
-      if (f.short) argv.push(`-${f.short}`);
-      else argv.push(`--${long}`);
+      if (f.short) out.push(`-${f.short}`);
+      else out.push(`--${long}`);
     }
   }
 
   // "--" ends option parsing so a value like "-n" or "--output=x" stays a plain argument
   if (positionalValues.length) argv.push("--", ...positionalValues);
-  return argv;
+  return [...lead, ...argv];
 }
 
 export function runBinaryAsync(
@@ -645,6 +651,42 @@ export function runBinaryAsync(
 }
 
 const HELPER_SUB = /^(?:help|completions?|__complete\w*|man|mangen)$/i;
+
+/** The options of a parent command that its subcommands take too, marked to go before the subcommand word. */
+export function globalFlags(flags: ParsedCliFlag[]): ParsedCliFlag[] {
+  return flags
+    .filter((f) => !f.positional && !/^(help|h|version|V|usage)$/.test(f.name) && !(f.short === "h" && !f.long) && !(/\bversion\b/i.test(f.description ?? "") && !f.takesValue))
+    .map((f) => ({ ...f, before: true }));
+}
+
+/** Add `extra` after `own`, skipping names `own` already has. */
+export function addFlags(own: ParsedCliFlag[], extra: ParsedCliFlag[]): ParsedCliFlag[] {
+  const seen = new Set(own.map((f) => f.name));
+  const out = [...own];
+  for (const f of extra) {
+    if (seen.has(f.name)) continue;
+    seen.add(f.name);
+    out.push(f);
+  }
+  return out;
+}
+
+/**
+ * Crawled `--help` of a subcommand does not list the parent's options (argparse, click, commander), but they are accepted before it.
+ * Skipped when any help already has a "Global Flags/Options" section (cobra, docker): the subcommands list those themselves.
+ */
+function withGlobals(nodes: CrawlNode[]): CrawlNode[] {
+  if (!nodes.some((n) => n.help) || nodes.some((n) => /\bglobal (flags|options)\b/i.test(n.help))) return nodes;
+  return nodes.map((n) => {
+    if (!n.path.length || n.usage) return n;
+    let inherited: ParsedCliFlag[] = [];
+    for (let k = 0; k < n.path.length; k++) {
+      const anc = nodes.find((m) => m.path.length === k && !m.usage && m.path.every((w, i) => w === n.path[i]));
+      if (anc?.parsed.subcommands.length) inherited = addFlags(inherited, globalFlags(anc.parsed.flags));
+    }
+    return inherited.length ? { ...n, parsed: { ...n.parsed, flags: addFlags(n.parsed.flags, inherited) } } : n;
+  });
+}
 
 export type CrawlNode = {
   path: string[];
@@ -725,14 +767,17 @@ function makeHandler(
   };
 }
 
-function makeTool(binary: string, node: CrawlNode, mutates: boolean, about?: string): RepomcpTool {
+function makeTool(binary: string, node: CrawlNode, mutates: boolean, about?: string, examples: Example[] = []): RepomcpTool {
   const { path, parsed } = node;
   const name = toolNameFor(binary, path);
   const json = jsonPreference(parsed);
   const pathLabel = path.length > 0 ? path.join(" ") : binary.split(/[/\\]/).pop();
   const descSource = node.usage ? `${node.usage.replace(/<([^>]+)>/g, "$1")}${about ? ` - ${about}` : ""}` : parsed.summary ?? about ?? `Run ${pathLabel}`;
-  const description = descSource.length > 500 ? `${descSource.slice(0, 497)}...` : descSource;
+  const eg = exampleSuffix(examples);
+  const room = 500 - eg.length;
+  const description = `${descSource.length > room ? `${descSource.slice(0, room - 3)}...` : descSource}${eg}`;
   const inputSchema = buildInputSchema(parsed);
+  if (examples.length) inputSchema.examples = examples.map((e) => e.args);
   if (json && inputSchema.properties?.[json.name]) inputSchema.properties[json.name].default = json.value;
   return {
     name,
@@ -745,7 +790,7 @@ function makeTool(binary: string, node: CrawlNode, mutates: boolean, about?: str
 
 export async function crawlCliBinary(
   binary: string,
-  opts?: { depth?: number; timeoutMs?: number; trusted?: boolean; about?: string },
+  opts?: { depth?: number; timeoutMs?: number; trusted?: boolean; about?: string; examples?: (path: string[], parsed: ParsedHelp) => Example[] },
 ): Promise<AdapterDiscovery> {
   const depth = opts?.depth ?? DEFAULT_DEPTH;
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -757,7 +802,7 @@ export async function crawlCliBinary(
   if (nodes.length === 0) {
     return { tools: [], handlers: {} };
   }
-  return discoveryFromNodes(resolvedBinary, resolvedBinary, nodes, { about: opts?.about, timeoutMs });
+  return discoveryFromNodes(resolvedBinary, resolvedBinary, nodes, { about: opts?.about, timeoutMs, examples: opts?.examples });
 }
 
 /**
@@ -768,9 +813,10 @@ export function discoveryFromNodes(
   name: string,
   exe: string | (() => string),
   nodes: CrawlNode[],
-  opts?: { about?: string; timeoutMs?: number },
+  opts?: { about?: string; timeoutMs?: number; examples?: (path: string[], parsed: ParsedHelp) => Example[] },
 ): AdapterDiscovery {
   const resolvedBinary = name;
+  nodes = withGlobals(nodes);
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const tools: RepomcpTool[] = [];
   const handlers: Record<string, ToolHandler> = {};
@@ -797,8 +843,8 @@ export function discoveryFromNodes(
         runParsed = { ...node.parsed, flags: [...safe.flags, ...safe.hidden] };
       }
     }
-    const tool = makeTool(resolvedBinary, { ...node, parsed }, mutates, opts?.about);
-    if (Object.keys(force).length) tool.description += ` (read-only: always runs with --${Object.keys(force)[0].replace(/_/g, "-")})`;
+    const tool = makeTool(resolvedBinary, { ...node, parsed }, mutates, opts?.about, opts?.examples?.(node.path, parsed) ?? []);
+    if (Object.keys(force).length) tool.description = addNote(tool.description, ` (read-only: always runs with --${Object.keys(force)[0].replace(/_/g, "-")})`);
     if (tools.some((t) => t.name === tool.name)) continue;
     tools.push(tool);
     const run = makeHandler(exe, node.path, runParsed, timeoutMs);

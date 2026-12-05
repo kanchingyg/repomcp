@@ -8,6 +8,7 @@ import type { ToolHandler } from "../adapters/types.js";
 import type { DeclaredCli } from "./cli.js";
 import { SAFE_BIN, cliSurface, readmeText } from "./cli.js";
 import { staticOptions, toNodes, type StaticCmd } from "./static-opts.js";
+import { addNote, commandNames, examplesFor, exampleSuffix, freeExamples, taskExamples } from "./examples.js";
 import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
 
@@ -18,7 +19,7 @@ import type { Surface } from "./types.js";
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "examples", "example", "fixtures", "docs", "e2e", "testdata", "migrations"]);
 const NOT_ENTRY = /^(setup|conftest|__init__|__main__|manage|noxfile|fabfile|tasks|webpack\.config|vite\.config|rollup\.config|jest\.config|eslint\.config|babel\.config|gulpfile|gruntfile)\.|^test_|_test\.|\.test\.|\.spec\.|\.config\./i;
 
-export type ScriptFile = { file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** A script meant to be run (shebang or executable) that has no option parser: one tool with free arguments, only inside a script collection. */ bare?: boolean; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
+export type ScriptFile = { root: string; file: string; rel: string; interpreter: string; bin: string; signals: string[]; stem: string; /** A script meant to be run (shebang or executable) that has no option parser: one tool with free arguments, only inside a script collection. */ bare?: boolean; /** Options read from the source text; present means the script never has to run to be described. */ spec?: StaticCmd };
 
 const read = (f: string, max = 200_000) => {
   try {
@@ -90,10 +91,10 @@ export function findScripts(root: string): { found: ScriptFile[]; unsafe: string
       if (spec) signals.unshift(`options read from its source (${spec.flags.length} options${spec.subs.length ? `, ${spec.subs.length} commands` : ""})`);
       else if (!safe) {
         unsafe.push(rel);
-        if (meant) bare.push({ file: abs, rel, interpreter, bin: stem, signals: ["a runnable script without an option parser"], stem, bare: true });
+        if (meant) bare.push({ root, file: abs, rel, interpreter, bin: stem, signals: ["a runnable script without an option parser"], stem, bare: true });
         continue;
       }
-      found.push({ file: abs, rel, interpreter, bin: stem, signals, stem, spec });
+      found.push({ root, file: abs, rel, interpreter, bin: stem, signals, stem, spec });
       if (found.length >= 40) return;
     }
   };
@@ -122,7 +123,8 @@ export function scriptShim(s: ScriptFile): string {
 export function staticScriptSurface(sc: ScriptFile, label = `${sc.bin} (${sc.interpreter} script)`): Surface {
   const spec = sc.spec!;
   const nodes = toNodes({ ...spec, summary: spec.summary ?? sc.stem.replace(/[_-]+/g, " ") });
-  const d = discoveryFromNodes(sc.bin, () => scriptShim(sc), nodes);
+  const names = commandNames(sc.rel, sc.bin);
+  const d = discoveryFromNodes(sc.bin, () => scriptShim(sc), nodes, { examples: (path, parsed) => examplesFor(sc.root, names, path, parsed) });
   return {
     kind: "cli",
     source: sc.rel,
@@ -150,10 +152,11 @@ export function bareScriptSurface(sc: ScriptFile): Surface {
   const name = `cli_${sc.bin.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
   const mutates = !taskIsReadOnly(sc.stem);
   const desc = firstLine(read(sc.file)) ?? sc.stem.replace(/[_-]+/g, " ");
+  const ex = freeExamples(sc.root, commandNames(sc.rel, sc.bin));
   const tool: RepomcpTool = {
     name,
-    description: `${desc} (arguments are passed as they are; its options could not be read)`.slice(0, 300),
-    inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: "command-line arguments for the script" } } },
+    description: `${`${desc} (arguments are passed as they are; its options could not be read)`.slice(0, 300)}${exampleSuffix(ex)}`,
+    inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: "command-line arguments for the script" } }, ...(ex.length ? { examples: ex.map((e) => e.args) } : {}) },
     mutates,
     annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true },
   };
@@ -179,7 +182,7 @@ export async function scriptCollectionSurface(scripts: ScriptFile[], root: strin
     if (!s) continue;
     for (const t of s.tools) {
       if (tools.some((x) => x.name === t.name)) continue;
-      tools.push({ ...t, description: `${t.description} [${sc.rel}]`.slice(0, 520) });
+      tools.push({ ...t, description: addNote(t.description, ` [${sc.rel}]`).slice(0, 560) });
       handlers[t.name] = s.handlers[t.name];
     }
   }
@@ -268,10 +271,11 @@ export function tasksSurface(tf: TaskFile, root: string): Surface {
     const name = `${tf.runner}_${t.name.replace(/[^A-Za-z0-9]+/g, "_")}`.slice(0, 64);
     const mutates = !taskIsReadOnly(t.name);
     const params = t.params.length ? ` Parameters in order: ${t.params.join(", ")}.` : "";
+    const ex = taskExamples(root, tf.runner, t.name);
     tools.push({
       name,
-      description: `${t.doc ?? `Run ${tf.runner} ${t.name}`}${params}`.slice(0, 300),
-      inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: tf.runner === "make" ? "extra make arguments, e.g. VAR=value" : "arguments for the task" } } },
+      description: `${`${t.doc ?? `Run ${tf.runner} ${t.name}`}${params}`.slice(0, 300)}${exampleSuffix(ex)}`,
+      inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, description: tf.runner === "make" ? "extra make arguments, e.g. VAR=value" : "arguments for the task" } }, ...(ex.length ? { examples: ex.map((e) => e.args) } : {}) },
       mutates,
       annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true },
     });

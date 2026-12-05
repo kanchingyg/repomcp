@@ -5,6 +5,7 @@ import { declaresMcp, mcpSurface, type McpLaunch, type McpMode } from "./mcp.js"
 import { MCP_NAME, claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
 import { findScripts, findTasks, scriptCli, scriptCollectionSurface, scriptShim, staticScriptSurface, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
 import { staticForCli, toNodes } from "./static-opts.js";
+import { commandNames, examplesFor } from "./examples.js";
 import { discoveryFromNodes } from "../adapters/cli-crawler.js";
 import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
@@ -413,7 +414,7 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
         const b = trustedBinary(cli.bin, root);
         if (!b) throw new Error(`${cli.bin} is not installed. Serve with --install (builds it from this repo: trusted repos only) or install it yourself: ${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}`);
         return b;
-      }, toNodes(spec), { about: manifestAbout(cli.manifest) });
+      }, toNodes(spec), { about: manifestAbout(cli.manifest), examples: (path, parsed) => examplesFor(root, commandNames(cli.bin), path, parsed) });
       if (d.tools.length) {
         return {
           surface: { kind: "cli", source: where, label: `${cli.bin} (${cli.ecosystem} CLI)`, confidence: "medium", executable: true, tools: d.tools, handlers: d.handlers, notes: [`${cli.bin}: options were read from the source; nothing was built or run. A call needs ${cli.bin} on PATH: rerun with --install to build it from this repo (trusted repos only), or install it yourself. Tools that do not read as read-only need --allow-write.`] },

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { childEnv, flagPropertyName, parseHelpText, type CrawlNode, type ParsedCliFlag, type ParsedHelp } from "../adapters/cli-crawler.js";
+import { addFlags, childEnv, flagPropertyName, globalFlags, parseHelpText, type CrawlNode, type ParsedCliFlag, type ParsedHelp } from "../adapters/cli-crawler.js";
 import { PY_HELPER } from "./static-py.js";
 
 /**
@@ -9,7 +9,7 @@ import { PY_HELPER } from "./static-py.js";
  * argparse/optparse/click/typer/docopt (Python syntax tree, `python3 -I`, parse only), commander/yargs/parseArgs (JS), flag/pflag/cobra (Go),
  * clap derive (Rust), getopts/case/usage blocks (shell). The result feeds the same tool builder as a crawled `--help`.
  */
-export type StaticCmd = { name?: string; summary?: string; flags: ParsedCliFlag[]; positionals: ParsedCliFlag[]; subs: StaticCmd[] };
+export type StaticCmd = { name?: string; summary?: string; flags: ParsedCliFlag[]; positionals: ParsedCliFlag[]; subs: StaticCmd[]; /** Its options are not the subcommands' (cobra copies the persistent ones itself). */ local?: boolean };
 
 // ---------- small text helpers ----------
 
@@ -460,6 +460,7 @@ export function goOptions(text: string): StaticCmd | undefined {
         const own = entry?.persistent ?? [];
         const all = [...inheritFlags, ...own].filter((f, i, a) => a.findIndex((y) => y.name === f.name) === i);
         c.flags = [...c.flags, ...inheritFlags.filter((f) => !c.flags.some((x) => x.name === f.name))];
+        c.local = true;
         for (const s of c.subs) walk(s, all);
       };
       walk(rootEntry[1].cmd, []);
@@ -912,10 +913,13 @@ export function staticForCli(cli: CliSource): StaticCmd | undefined {
 /** The commands as the crawler sees them, so the same tool builder serves a command read from source and one read from `--help`. */
 export function toNodes(root: StaticCmd): CrawlNode[] {
   const nodes: CrawlNode[] = [];
-  const walk = (c: StaticCmd, path: string[]) => {
-    nodes.push({ path, help: "", parsed: { subcommands: c.subs.map((s) => s.name!).filter(Boolean), flags: c.flags, positionals: c.positionals, summary: c.summary } });
-    for (const s of c.subs) if (s.name) walk(s, [...path, s.name]);
+  // Options declared on a parent (argparse parents and root options, click group options, commander program options) are accepted before the subcommand: each subcommand tool carries them.
+  const walk = (c: StaticCmd, path: string[], inherited: ParsedCliFlag[]) => {
+    const flags = c.local ? c.flags : addFlags(c.flags, inherited);
+    nodes.push({ path, help: "", parsed: { subcommands: c.subs.map((s) => s.name!).filter(Boolean), flags, positionals: c.positionals, summary: c.summary } });
+    const down = c.local ? [] : addFlags(inherited, globalFlags(c.flags));
+    for (const s of c.subs) if (s.name) walk(s, [...path, s.name], down);
   };
-  walk(root, []);
+  walk(root, [], []);
   return nodes;
 }

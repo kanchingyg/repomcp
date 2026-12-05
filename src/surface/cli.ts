@@ -4,6 +4,7 @@ import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { childEnv, crawlCliBinary, installEnv, runBinaryAsync, stripAnsi } from "../adapters/cli-crawler.js";
 import type { Surface } from "./types.js";
+import { commandNames, examplesFor } from "./examples.js";
 
 export type DeclaredCli = {
   /** Command name users type. */
@@ -451,7 +452,8 @@ export async function cliSurface(cli: DeclaredCli, root: string, binPath?: strin
       notes: [`"${cli.bin}" is declared but not installed. ${cli.hint ?? `Run with --install (this executes the repo's build code), or install it yourself: ${cli.install.join(" ")}`}`],
     };
   }
-  const d = await crawlCliBinary(bin, { depth: 2, trusted: true, about: manifestAbout(cli.manifest) });
+  const names = commandNames(cli.bin, ...(cli.ecosystem === "script" ? [cli.manifest] : []));
+  const d = await crawlCliBinary(bin, { depth: 2, trusted: true, about: manifestAbout(cli.manifest), examples: (path, parsed) => examplesFor(root, names, path, parsed) });
   // Commands that write are hidden without --allow-write. One read-only tool shows the usage text so the agent can still see what exists and tell the user what to allow.
   if (d.tools.some((t) => t.mutates)) {
     const name = `${cli.bin.replace(/[^A-Za-z0-9]+/g, "_")}_usage`;

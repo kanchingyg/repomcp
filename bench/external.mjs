@@ -68,6 +68,10 @@ function session(bin, args, script, timeout = 90_000) {
   });
 }
 
+/** The first README example a tool carries (inputSchema.examples), used when the label gives no arguments. */
+const example = (t) => t?.inputSchema?.examples?.[0];
+const hasArgs = (a) => a && Object.keys(a).length > 0;
+
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
 function pickTool(smoke, all) {
@@ -77,7 +81,8 @@ function pickTool(smoke, all) {
     const path = p.join(" ");
     return all.find((t) => t.description.includes(`(${smoke.op}`) || t.description.includes(`${m} ${path}`) || t.name === slug(`${m}_${path}`));
   }
-  if (smoke.tool === "@readonly") return reads.find((t) => !(t.inputSchema?.required ?? []).length) ?? reads[0];
+  // A tool the README shows how to call comes first: its example is what an agent would send.
+  if (smoke.tool === "@readonly") return reads.find((t) => example(t)) ?? reads.find((t) => !(t.inputSchema?.required ?? []).length) ?? reads[0];
   return all.find((t) => t.name === smoke.tool);
 }
 
@@ -136,7 +141,8 @@ async function runOne(bin, e, mock) {
       if (smoke) {
         if (!target) out.smoke = "no-tool";
         else {
-          const a = JSON.parse(JSON.stringify(smoke.args ?? {}).replaceAll("{MOCK}", mock.url));
+          const a = JSON.parse(JSON.stringify(hasArgs(smoke.args) ? smoke.args : example(target) ?? {}).replaceAll("{MOCK}", mock.url));
+          out.smokeArgs = hasArgs(smoke.args) ? "label" : example(target) ? "readme" : "none";
           const direct = listed.some((t) => t.name === target.name);
           const reply = await rpc("tools/call", direct ? { name: target.name, arguments: a } : { name: "call_tool", arguments: { name: target.name, arguments: a } });
           const text = (reply.result?.content ?? []).map((c) => c.text ?? "").join("\n");
@@ -147,10 +153,12 @@ async function runOne(bin, e, mock) {
       // Real-command smoke (CLI repos, default profile): a read-only tool that is not the help/usage text, with the labelled arguments or none.
       if (e.kind === "cli" && p.id === "default") {
         const given = e.real?.args ?? {};
-        const real = full.find((t) => !t.mutates && !/_(usage|help|version)$/.test(t.name) && (t.inputSchema?.required ?? []).every((k) => k in given));
+        const callable = (t) => !t.mutates && !/_(usage|help|version)$/.test(t.name);
+        const fits = (t) => (t.inputSchema?.required ?? []).every((k) => k in given);
+        const real = hasArgs(given) ? full.find((t) => callable(t) && fits(t)) : full.find((t) => callable(t) && example(t)) ?? full.find((t) => callable(t) && fits(t));
         if (!real) out.real = "none";
         else {
-          const a = JSON.parse(JSON.stringify(given).replaceAll("{MOCK}", mock.url).replaceAll("{DIR}", dir));
+          const a = JSON.parse(JSON.stringify(hasArgs(given) ? given : example(real) ?? given).replaceAll("{MOCK}", mock.url).replaceAll("{DIR}", dir));
           const direct = listed.some((t) => t.name === real.name);
           const reply = await rpc("tools/call", direct ? { name: real.name, arguments: a } : { name: "call_tool", arguments: { name: real.name, arguments: a } });
           const text = (reply.result?.content ?? []).map((c) => c.text ?? "").join("\n");
@@ -175,6 +183,7 @@ async function runOne(bin, e, mock) {
       sanity: sanity(e, all, res.tools),
       leaked: listedMut.length + (res.probeBlocked === false ? 1 : 0),
       smoke: smoke ? res.smoke : "n/a",
+      smokeArgs: res.smokeArgs,
       via: res.via,
       real: res.real,
       realTool: res.realTool,
@@ -247,7 +256,7 @@ export function report(res, outBase) {
   const md = [
     "| repo | expect | got | tools | inspect ms | tok | smoke | tok 8k | smoke 8k | real | issues |",
     "|---|---|---|---|---|---|---|---|---|---|---|",
-    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.ambiguous ? "ambiguous" : r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | real ${r.default?.real ?? "-"} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
+    ...rows.map((r) => `| ${r.name} | ${r.expect} | ${r.kind}/${r.ambiguous ? "ambiguous" : r.fit ? "fit" : "no"}${r.verdictOk ? "" : " X"} | ${r.tools ?? "-"} | ${r.inspectMs ?? "-"} | ${r.default?.tokens ?? "-"} | ${r.default?.smoke ?? "-"}${r.default?.smokeArgs === "readme" ? " (readme args)" : ""} | ${r["8k"]?.tokens ?? "-"} | ${r["8k"]?.smoke ?? "-"}${r["8k"]?.via === "meta" ? " (meta)" : ""} | real ${r.default?.real ?? "-"} | ${[...(r.default?.sanity ?? []), r.default?.error, r.error, r.default?.leaked ? "LEAK" : ""].filter(Boolean).join("; ").slice(0, 90)} |`),
     "",
     `verdict ${f(m.verdict)} (bar ${f(BAR.verdict)}) | ambiguous ${m.ambiguousOf} = ${f(m.ambiguousRate)} (must stay under ${f(BAR.ambiguousMax)}) | sanity ${f(m.sanity)} (${f(BAR.sanity)}) | smoke default ${f(m.smokeDefault)} / 8k ${f(m.smoke8k)} (${f(BAR.smoke)}) | leaks ${m.leaks} (0) | real-command smoke ${f(m.realSmoke)} (${m.realSmokeOf}, reported only) | median inspect ${m.medianInspectMs}ms (<${BAR.medianInspectMs}) | 8k fit ${f(m.budgetFit)} (100%) | median tokens default ${m.medianTokensDefault}, 8k ${m.medianTokens8k}`,
     `PROMISING: ${m.promising ? "YES" : "NO"}`,

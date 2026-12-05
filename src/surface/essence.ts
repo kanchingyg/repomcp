@@ -11,6 +11,9 @@ const MAX_SENTENCE = 200;
 
 /** One plain sentence of purpose, then the trailing call facts "(GET /x, needs auth)". */
 export function cleanDescription(raw: string, name: string): string {
+  // A README example at the end is verbatim: no markdown stripping (it would eat underscores) and no sentence cut.
+  const eg = /\s*\(example: ([^]*)\)\s*$/.exec(raw);
+  if (eg) return `${cleanDescription(raw.slice(0, eg.index), name)} (example: ${eg[1].replace(/\s+/g, " ").trim()})`;
   let text = raw
     .replace(/<[^>]+>/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
