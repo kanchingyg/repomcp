@@ -23,6 +23,6 @@ Turns a repo's machine interface into tools: OpenAPI spec, CLI, a lone script wi
 - Credentials come from env: `REPOMCP_AUTH` or `REPOMCP_AUTH_<SCHEME>`. 401/403 prints a hint. Never put secrets in config files or commands; ask the user to export them.
 - Output is summarized (long arrays cut). Use `--raw` for the full body, `--json` for the envelope.
 - Monorepo with several specs: `inspect` prints `specs:`; choose with `--spec <file>` or `--path <dir>`. Several surfaces: `--surface openapi|cli|routes`.
-- `--install` is needed to read a script's or a built CLI's options (it runs the repo's code): only on repos the user trusts. Slow CLIs: inspection stops after 10 s with a partial result (`--inspect-budget <ms>`).
+- Inspecting never runs repo code: options are read from source (argparse, click, commander, cobra, clap, shell usage). Code runs only on a tool call. `--install` is only for real builds or scripts whose options can't be read statically (it runs the repo's code): only on repos the user trusts. Slow CLIs: inspection stops after 10 s with a partial result (`--inspect-budget <ms>`).
 - Private repo or GitHub rate limit: set `GITHUB_TOKEN`, or clone and pass the path.
 - Unknown tool: exit 2 with close names. Exit 1 on errors or upstream HTTP failures.
