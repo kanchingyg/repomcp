@@ -14,6 +14,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { isPrivateAddress } from "../guard.js";
 
 export type ParsedRemoteTarget = {
   kind: "github" | "openapi-url" | "local";
@@ -38,26 +39,30 @@ const GITHUB_OWNER_REPO_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?$/;
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com", "api.github.com", "codeload.github.com"]);
 
-function isPrivateOrReservedIp(address: string): boolean {
-  if (address === "::1") return true;
-  if (address.startsWith("fc") || address.startsWith("fd")) {
-    const first = parseInt(address.slice(0, 2), 16);
-    if (first >= 0xfc && first <= 0xfd) return true;
+export function isPrivateOrReservedIp(address: string): boolean {
+  return isPrivateAddress(address.replace(/^::ffff:/i, ""));
+}
+
+const MAX_HOPS = 5;
+
+/** fetch that follows redirects by hand and re-checks every hop, so a redirect cannot reach an address the first URL could not. */
+export async function fetchChecked(url: string, init: RequestInit, fetchImpl: typeof fetch, ssrfOpts?: { allowGitHubHosts?: boolean }): Promise<Response> {
+  let current = url;
+  for (let hop = 0; ; hop++) {
+    await assertSafeFetchUrl(current, ssrfOpts);
+    const res = await fetchImpl(current, { ...init, redirect: "manual" });
+    const loc = res.headers.get("location");
+    if (res.status < 300 || res.status >= 400 || !loc) return res;
+    if (hop >= MAX_HOPS) throw new Error("Too many redirects");
+    const next = new URL(loc, current);
+    // Credentials never follow a redirect to another host.
+    if (next.host !== new URL(current).host && init.headers) {
+      const h = new Headers(init.headers);
+      h.delete("authorization");
+      init = { ...init, headers: h };
+    }
+    current = next.toString();
   }
-  if (address.includes(":")) {
-    const lower = address.toLowerCase();
-    if (lower.startsWith("fe80:")) return true;
-    return false;
-  }
-  const parts = address.split(".").map((p) => Number.parseInt(p, 10));
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return true;
-  const [a, b] = parts;
-  if (a === 127) return true;
-  if (a === 10) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 169 && b === 254) return true;
-  return false;
 }
 
 export async function assertSafeFetchUrl(
@@ -101,9 +106,15 @@ export async function forgetRemoteTarget(input: string, cacheDir: string = defau
   }
 }
 
+/** One private cache per user: owner-only, so another local user cannot plant a "complete" checkout. */
 function defaultCacheDir(): string {
-  return join(tmpdir(), "repomcp-remote-cache");
+  const dir = join(tmpdir(), `repomcp-remote-cache-${process.getuid?.() ?? "u"}`);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.getuid && statSync(dir).uid !== process.getuid()) throw new Error(`Cache dir ${dir} belongs to another user`);
+  return dir;
 }
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 function cacheKey(input: string): string {
   return createHash("sha256").update(input).digest("hex").slice(0, 24);
@@ -205,13 +216,18 @@ function assertZipEntryPath(entryName: string): string {
   return normalized;
 }
 
+const MAX_ENTRIES = 50_000;
+const MAX_UNPACKED_BYTES = 512 * 1024 * 1024;
+
 function extractZipBuffer(zip: Buffer, destDir: string): void {
   mkdirSync(destDir, { recursive: true });
+  let unpacked = 0;
   const eocdOffset = findEndOfCentralDirectory(zip);
   if (eocdOffset < 0) {
     throw new Error("Invalid zip archive");
   }
   const entryCount = zip.readUInt16LE(eocdOffset + 10);
+  if (entryCount > MAX_ENTRIES) throw new Error("Zip has too many entries");
   const centralDirOffset = zip.readUInt32LE(eocdOffset + 16);
   let offset = centralDirOffset;
   for (let i = 0; i < entryCount; i++) {
@@ -246,7 +262,9 @@ function extractZipBuffer(zip: Buffer, destDir: string): void {
     if (compression === 0) {
       payload = compressed;
     } else if (compression === 8) {
-      payload = inflateRawSync(compressed);
+      unpacked += uncompressedSize;
+      if (unpacked > MAX_UNPACKED_BYTES) throw new Error("Zip expands past the size limit");
+      payload = inflateRawSync(compressed, { maxOutputLength: uncompressedSize + 1 });
     } else {
       throw new Error(`Unsupported zip compression method: ${compression}`);
     }
@@ -269,6 +287,15 @@ function findEndOfCentralDirectory(zip: Buffer): number {
     }
   }
   return -1;
+}
+
+/** Refuse an archive with links, absolute paths or `..` entries (verbose `tar -tv` output). */
+export function assertSafeTarListing(listing: string): void {
+  for (const line of listing.split("\n").filter(Boolean)) {
+    if (/^[lh]/.test(line)) throw new Error(`Unsafe archive entry (link): ${line.slice(-80)}`);
+    const name = line.replace(/^\S+\s+\S+\s+\d+\s+\S+\s+\S+\s+/, "");
+    if (name.startsWith("/") || name.split("/").includes("..")) throw new Error(`Unsafe archive entry path: ${name}`);
+  }
 }
 
 function spawnAsync(
@@ -317,14 +344,13 @@ async function downloadToBuffer(
   fetchImpl: typeof fetch,
   ssrfOpts?: { allowGitHubHosts?: boolean },
 ): Promise<Buffer> {
-  await assertSafeFetchUrl(url, ssrfOpts);
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": "repomcp-remote-target",
   };
   const token = githubToken();
   if (token && new URL(url).hostname === "api.github.com") headers.Authorization = `Bearer ${token}`;
-  const response = await fetchImpl(url, { headers });
+  const response = await fetchChecked(url, { headers }, fetchImpl, ssrfOpts);
   if (!response.ok) {
     throw new Error(`Download failed (${response.status}): ${url}`);
   }
@@ -348,10 +374,7 @@ async function downloadToFile(
   fetchImpl: typeof fetch,
   ssrfOpts?: { allowGitHubHosts?: boolean },
 ): Promise<void> {
-  await assertSafeFetchUrl(url, ssrfOpts);
-  const response = await fetchImpl(url, {
-    headers: { "User-Agent": "repomcp-remote-target" },
-  });
+  const response = await fetchChecked(url, { headers: { "User-Agent": "repomcp-remote-target" } }, fetchImpl, ssrfOpts);
   if (!response.ok) {
     throw new Error(`Download failed (${response.status}): ${url}`);
   }
@@ -389,8 +412,13 @@ function writeRemoteMarker(
   writeFileSync(markerPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
 }
 
-function readCompleteMarker(dir: string): boolean {
-  return existsSync(join(dir, ".repomcp-complete"));
+/** A complete copy younger than a day; older ones are fetched again so upstream changes show up. */
+export function readCompleteMarker(dir: string): boolean {
+  try {
+    return Date.now() - statSync(join(dir, ".repomcp-complete")).mtimeMs < CACHE_TTL_MS;
+  } catch {
+    return false;
+  }
 }
 
 function markComplete(dir: string): void {
@@ -453,6 +481,8 @@ async function resolveGitHub(
       "clone",
       "--depth",
       "1",
+      "--filter=blob:limit=5m",
+      "--no-tags",
       cloneUrl,
       dest,
     ]);
@@ -508,7 +538,12 @@ async function resolveGitHubTarballFallback(
   mkdirSync(dirname(tarFile), { recursive: true });
   await downloadToFile(tarUrl, tarFile, fetchImpl, { allowGitHubHosts: true });
   mkdirSync(dest, { recursive: true });
+  const listing = await spawnAsync("tar", ["-tvzf", tarFile]);
+  if (listing.code !== 0) throw new Error(`tar list failed: ${listing.stderr.trim() || listing.code}`);
+  assertSafeTarListing(listing.stdout);
   const { code, stderr } = await spawnAsync("tar", [
+    "--no-same-owner",
+    "--no-same-permissions",
     "-xzf",
     tarFile,
     "-C",
@@ -555,7 +590,7 @@ async function resolveOpenApiUrl(
   const dir = join(cacheDir, "openapi", key);
   const fileName = safeOpenApiFileName(url);
   const destFile = join(dir, fileName);
-  if (existsSync(join(dir, ".repomcp-complete"))) {
+  if (readCompleteMarker(dir)) {
     return destFile;
   }
   mkdirSync(dir, { recursive: true });
