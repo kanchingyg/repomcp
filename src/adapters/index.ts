@@ -1,5 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { basename, join } from "node:path";
+import { discoverBuiltinTools } from "../builtin-tools.js";
+import { discoverReadmeTools } from "../readme-tools.js";
 import { scanRepoExports, toolFromPackageBin } from "../introspect.js";
 import type { RepomcpTool } from "../types.js";
 import { crawlCliBinary, parseHelpText } from "./cli-crawler.js";
@@ -116,7 +118,8 @@ export async function discoverRepoAdapters(
   opts?: { allowWrite?: boolean; baseUrl?: string },
 ): Promise<AdapterDiscovery> {
   const api = await discoverApiRoutes(repoRoot, { baseUrl: opts?.baseUrl });
-  return mergeDiscoveries(
+  const base = mergeDiscoveries(
+    discoverBuiltinTools(repoRoot),
     discoverPolyglotCode(repoRoot),
     discoverTaskRunners(repoRoot),
     discoverDataSources(repoRoot, { allowWrite: opts?.allowWrite }),
@@ -125,4 +128,8 @@ export async function discoverRepoAdapters(
     legacyIntrospectDiscovery(repoRoot),
     api,
   );
+  const skipScripts = new Set(
+    base.tools.filter((t) => t.name.startsWith("npm_script_")).map((t) => t.name.slice("npm_script_".length)),
+  );
+  return mergeDiscoveries(base, discoverReadmeTools(repoRoot, { skipScripts }));
 }

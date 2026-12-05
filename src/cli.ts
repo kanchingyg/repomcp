@@ -8,6 +8,8 @@ import {
     startEmbedServer,
     startMcpServer,
 } from "./bridge.js";
+import { buildCatalog, type ToolsMode } from "./catalog.js";
+import { extractDocumentedScripts, discoverReadmeTools } from "./readme-tools.js";
 import { initHarness } from "./harnesses.js";
 import { introspectRepoFull } from "./introspect.js";
 import { parseRemoteTarget } from "./adapters/remote-target.js";
@@ -36,22 +38,50 @@ async function startMcpForRoot(
         allowWrite: argv.includes("--allow-write"),
         dryRun: argv.includes("--dry-run"),
     });
-    const { tools, handlers } = await introspectRepoFull(repoRoot, {
+    const discovery = await introspectRepoFull(repoRoot, {
         allowWrite: argv.includes("--allow-write"),
+        baseUrl: flagValue(argv, "--base-url"),
     });
-    startMcpServer({ repoRoot, tools, handlers });
+    const catalog = buildCatalog(discovery, {
+        allowWrite: argv.includes("--allow-write"),
+        mode: parseToolsMode(argv),
+        limit: parseIntFlag(argv, "--max-tools"),
+        hasBaseUrl: Boolean(flagValue(argv, "--base-url")),
+        context: { documentedScripts: extractDocumentedScripts(discoverReadmeTools(repoRoot).commands) },
+    });
+    startMcpServer({ repoRoot, tools: catalog.all, listedTools: catalog.listed, handlers: catalog.handlers });
+}
+
+function flagValue(argv: string[], flag: string): string | undefined {
+    const eq = argv.find((a) => a.startsWith(`${flag}=`));
+    if (eq) return eq.slice(flag.length + 1);
+    const i = argv.indexOf(flag);
+    return i >= 0 ? argv[i + 1] : undefined;
+}
+
+/** Executes `parseToolsMode` to read `--tools all|curated` (default curated). */
+export function parseToolsMode(argv: string[]): ToolsMode {
+    const v = flagValue(argv, "--tools");
+    return v === "all" ? "all" : "curated";
+}
+
+function parseIntFlag(argv: string[], flag: string): number | undefined {
+    const v = flagValue(argv, flag);
+    const n = v === undefined ? NaN : parseInt(v, 10);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 export async function runCli(argv: string[]): Promise<void> {
     if (argv.length === 0) {
         process.stderr.write(
-            "Usage: repomcp [--mcp] | wrap <binary> | init | embed | <path> | github:owner/repo | <url>\n",
+            "Usage: repomcp [--mcp] [--allow-write] [--dry-run] [--tools all|curated] [--max-tools N] [--base-url URL] | wrap <binary> | init | embed | <path> | github:owner/repo | <url>\n",
         );
         return;
     }
 
     if (argv.includes("--mcp") && argv[0] !== "wrap") {
-        await startMcpForRoot(process.cwd(), argv);
+        const pathArg = argv[0] && !argv[0].startsWith("-") ? resolveRepoRootFromArg(argv[0]) : null;
+        await startMcpForRoot(pathArg ?? process.cwd(), argv);
         return;
     }
 
@@ -94,7 +124,8 @@ export async function runCli(argv: string[]): Promise<void> {
         const targetIdx = argv.indexOf("--target");
         const target = targetIdx >= 0 ? argv[targetIdx + 1] : "all";
         const repoRoot = process.cwd();
-        const { tools } = await discoverRepoAdapters(repoRoot);
+        const discovery = await discoverRepoAdapters(repoRoot);
+        const tools = buildCatalog(discovery, { mode: parseToolsMode(argv) }).listed;
         initHarness(target ?? "all", {
             repoRoot,
             serverName: "repomcp",
@@ -123,8 +154,9 @@ export async function runCli(argv: string[]): Promise<void> {
             await startMcpForRoot(localRoot, argv);
             return;
         }
-        const { tools } = await discoverRepoAdapters(localRoot);
-        process.stdout.write(`${localRoot}\n${tools.length} tools\n`);
+        const discovery = await discoverRepoAdapters(localRoot);
+        const catalog = buildCatalog(discovery, { mode: parseToolsMode(argv) });
+        process.stdout.write(`${localRoot}\n${catalog.all.length} tools (${catalog.listed.length} listed by default)\n`);
         return;
     }
 

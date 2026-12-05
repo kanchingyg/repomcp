@@ -2,7 +2,8 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { introspectRepo } from "./introspect.js";
 import { truncateToolOutput, DEFAULT_N_CTX } from "./checkpoints.js";
 import type { RepomcpTool } from "./types.js";
@@ -33,10 +34,34 @@ export type EmbedLock = {
 /** Configuration and data shape for `ToolHandler` (tool handler). */
 export type ToolHandler = (args: Record<string, unknown>) => Promise<unknown> | unknown;
 
+let cachedVersion: string | null = null;
+/** Executes `packageVersion` to read the package version from package.json (single source of truth). */
+export function packageVersion(): string {
+    if (cachedVersion)
+        return cachedVersion;
+    const here = dirname(fileURLToPath(import.meta.url));
+    cachedVersion = "unknown";
+    for (const file of ["package.json", "jsr.json"]) {
+        try {
+            const pkg = JSON.parse(readFileSync(join(here, "..", file), "utf8")) as { version?: string };
+            if (pkg.version) {
+                cachedVersion = pkg.version;
+                break;
+            }
+        }
+        catch {
+            continue;
+        }
+    }
+    return cachedVersion;
+}
+
 /** Configuration and data shape for `McpDispatchOptions` (mcp dispatch options). */
 export type McpDispatchOptions = {
     repoRoot?: string;
     tools?: RepomcpTool[];
+    /** Subset shown by tools/list. Every tool in `tools` stays callable by name and through call_tool. */
+    listedTools?: RepomcpTool[];
     handlers?: Record<string, ToolHandler>;
     pathToWsl?: boolean;
     nCtx?: number;
@@ -266,7 +291,7 @@ export function startMcpServer(opts: McpDispatchOptions = {}): void {
             catch {
                 continue;
             }
-            dispatchMcpMessage(msg, { repoRoot, tools, handlers, pathToWsl: toWsl, nCtx: opts.nCtx });
+            dispatchMcpMessage(msg, { repoRoot, tools, listedTools: opts.listedTools, handlers, pathToWsl: toWsl, nCtx: opts.nCtx });
         }
     });
 }
@@ -277,7 +302,7 @@ export function dispatchMcpMessage(msg: JsonRpcMessage, opts: McpDispatchOptions
     const handlers = opts.handlers ?? {};
     const toWsl = opts.pathToWsl ?? process.env.REPOMCP_PATH_WSL === "1";
     const nCtx = opts.nCtx ?? DEFAULT_N_CTX;
-    handleMessage(msg, tools, handlers, toWsl, nCtx);
+    handleMessage(msg, tools, handlers, toWsl, nCtx, opts.listedTools);
 }
 function handleMessage(
     msg: JsonRpcMessage,
@@ -285,6 +310,7 @@ function handleMessage(
     handlers: Record<string, ToolHandler>,
     toWsl: boolean,
     nCtx: number,
+    listedTools?: RepomcpTool[],
 ): void {
     const { id, method, params } = msg;
     if (method === "initialize") {
@@ -294,7 +320,7 @@ function handleMessage(
             result: {
                 protocolVersion: "2024-11-05",
                 capabilities: { tools: {} },
-                serverInfo: { name: "repomcp", version: "0.1.0" },
+                serverInfo: { name: "repomcp", version: packageVersion() },
             },
         });
         return;
@@ -306,7 +332,7 @@ function handleMessage(
             jsonrpc: "2.0",
             id,
             result: {
-                tools: tools.map((t) => ({
+                tools: (listedTools ?? tools).map((t) => ({
                     name: t.name,
                     description: t.description,
                     inputSchema: t.inputSchema,
@@ -317,8 +343,31 @@ function handleMessage(
         return;
     }
     if (method === "tools/call") {
-        const name = params?.name ?? "";
-        const args = normalizePathsDeep(params?.arguments ?? {}, toWsl) as Record<string, unknown>;
+        let name = params?.name ?? "";
+        let args = normalizePathsDeep(params?.arguments ?? {}, toWsl) as Record<string, unknown>;
+        if (name === "call_tool") {
+            const target = typeof args.name === "string" ? args.name : "";
+            const inner = args.arguments;
+            const innerOk = inner === undefined || (inner !== null && typeof inner === "object" && !Array.isArray(inner));
+            const known = tools.some((t) => t.name === target);
+            if (!target || target === "call_tool" || !known || !innerOk) {
+                const why = !target
+                    ? "call_tool needs a tool name."
+                    : target === "call_tool"
+                        ? "call_tool cannot call itself."
+                        : !known
+                            ? `Unknown tool: ${target}. Use search_tools to find the exact name.`
+                            : "call_tool arguments must be an object.";
+                writeJsonRpcFrame({
+                    jsonrpc: "2.0",
+                    id,
+                    result: { content: [{ type: "text", text: why }], isError: true },
+                });
+                return;
+            }
+            name = target;
+            args = (inner ?? {}) as Record<string, unknown>;
+        }
         const tool = tools.find((t) => t.name === name);
         const loopErr = checkLoopBreaker(name, args);
         if (loopErr) {
