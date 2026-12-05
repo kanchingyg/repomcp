@@ -153,6 +153,17 @@ export function installCli(cli: DeclaredCli, root: string): { ok: boolean; outpu
   return { ok: true, output };
 }
 
+/** The one-line description a package manifest gives (package.json, pyproject.toml, Cargo.toml). */
+export function manifestAbout(file: string): string | undefined {
+  try {
+    const text = readFileSync(file, "utf8");
+    const d = basename(file) === "package.json" ? (JSON.parse(text) as { description?: string }).description : /^description\s*=\s*["']([^"'\n]+)["']/m.exec(text)?.[1];
+    return d?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surface> {
   const source = relative(root, cli.manifest);
   const label = `${cli.bin} (${cli.ecosystem} CLI)`;
@@ -169,7 +180,7 @@ export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surfac
       notes: [`"${cli.bin}" is declared but not installed. Run with --install (this executes the repo's build code), or install it yourself: ${cli.install.join(" ")}`],
     };
   }
-  const d = await crawlCliBinary(bin, { depth: 2, trusted: true });
+  const d = await crawlCliBinary(bin, { depth: 2, trusted: true, about: manifestAbout(cli.manifest) });
   return {
     kind: "cli",
     source,

@@ -30,15 +30,22 @@ export type ParsedHelp = {
 const MUTATE_RE =
   /\b(write|delete|remove|rm\b|push|deploy|destroy|drop|insert|update|mutate|create|purge|truncate|kill|prune|uninstall|erase|login|logout|password|save|set|add|install|upload|send|publish|apply|rename|edit|init)\b/i;
 
+const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+
+/** Remove terminal colour and cursor codes. */
+export function stripAnsi(s: string): string {
+  return s.replace(ANSI_RE, "");
+}
+
 /** Minimal environment for helper processes: nothing the operator configured for repomcp or its credentials. */
 export function childEnv(): NodeJS.ProcessEnv {
   const keep = ["PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "USERPROFILE", "SystemRoot"];
-  return Object.fromEntries(keep.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]]));
+  return { ...Object.fromEntries(keep.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), NO_COLOR: "1" };
 }
 
 /** Environment for running a crawled tool: the operator's own, minus repomcp's settings. */
 export function runEnv(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("REPOMCP_")));
+  return { NO_COLOR: "1", ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("REPOMCP_"))) };
 }
 
 const DEFAULT_DEPTH = 2;
@@ -93,6 +100,11 @@ export function resolveCliBinary(binary: string, trusted = false): string {
   throw new Error(`CLI binary not found on PATH: ${trimmed}`);
 }
 
+/** An error line is not help: "unknown argument: --help", "error: unrecognized option". */
+export function looksLikeHelp(text: string): boolean {
+  return !/^(?:[\w.-]+:\s*)?(?:error:?\s*)?(?:unknown|unrecognized|invalid|illegal|unexpected|no such)\b[^\n]*$/i.test(text.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "");
+}
+
 function mergeOutput(stdout: string, stderr: string): string {
   const parts = [stdout, stderr].map((s) => s.trim()).filter(Boolean);
   return parts.join("\n");
@@ -111,8 +123,8 @@ function runHelpSync(
   for (const argv of variants) {
     const result = spawnSyncSafe(binary, argv, timeoutMs);
     if (result === null) continue;
-    const text = mergeOutput(result.stdout, result.stderr);
-    if (text.length > 0) return text;
+    const text = stripAnsi(mergeOutput(result.stdout, result.stderr));
+    if (text.length > 0 && looksLikeHelp(text)) return text;
   }
   return null;
 }
@@ -356,6 +368,52 @@ export function parseHelpText(help: string): ParsedHelp {
   return { subcommands, flags, positionals, summary };
 }
 
+const GENERIC_ARG = /^(dir|path|paths|file|files|target|input|url|name|arg|args|pkg|package|command|cmd|options?|flags?|opts)$/i;
+
+/**
+ * Usage-style help with one line per mode (`tool check [dir]`, `tool export <db> [--table <t>]`) and no command list:
+ * one pseudo-subcommand per line. Needs two or more distinct bare mode words, so a lone `tool [file]` is never split.
+ */
+export function usageModes(help: string, binary: string, flags: ParsedCliFlag[]): { name: string; line: string; parsed: ParsedHelp }[] {
+  const lines = stripAnsi(help).split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\s*usage:?\s*$/i.test(l));
+  if (at < 0) return [];
+  const bin = (binary.split(/[/\\]/).pop() ?? binary).replace(/\.(c|m)?js$/, "");
+  const usage: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (!l.trim() || !/^\s/.test(l)) break;
+    usage.push(l.trim());
+  }
+  const found: { name: string; bare: boolean; rest: string; line: string }[] = [];
+  for (const line of usage) {
+    const tokens = line.replace(/^(?:npx|bunx|pnpm dlx|npm exec)\s+/, "").split(/\s+/);
+    if ((tokens[0]?.split(/[/\\]/).pop() ?? "").replace(/\.(c|m)?js$/, "") !== bin) continue;
+    const first = tokens[1] ?? "";
+    const bare = /^[a-z][a-z0-9:-]*$/.test(first);
+    const bracket = /^\[([a-z][a-z0-9-]*)\]$/.exec(first)?.[1];
+    if (bare && !GENERIC_ARG.test(first)) found.push({ name: first, bare, rest: tokens.slice(2).join(" "), line });
+    else if (bracket && !GENERIC_ARG.test(bracket)) found.push({ name: bracket, bare: false, rest: tokens.slice(2).join(" "), line });
+  }
+  if (new Set(found.filter((f) => f.bare).map((f) => f.name)).size < 2 || new Set(found.map((f) => f.name)).size !== found.length) return [];
+  const inline = (rest: string) => new Set([...rest.matchAll(/--([\w-]+)/g)].map((m) => m[1]));
+  const wantsAll = (rest: string) => /\[options\]|\[flags\]|\boptions\b/i.test(rest);
+  const named = new Set(found.filter((f) => !wantsAll(f.rest)).flatMap((f) => [...inline(f.rest)]));
+  return found.map((f) => {
+    const mine = inline(f.rest);
+    const own = flags.filter((fl) => (fl.long && mine.has(fl.long)) || (wantsAll(f.rest) && !(fl.long && named.has(fl.long))));
+    const positionals: ParsedCliFlag[] = [];
+    const bare = f.rest.replace(/\[?--[\w-]+(?:[ =]<[^>]+>)?\]?/g, " ");
+    for (const m of bare.matchAll(/<([^>\s]+)>|\[([^\]\s]+)\]/g)) {
+      const label = (m[1] ?? m[2]).replace(/\.\.\.$/, "");
+      if (GENERIC_ARG.test(label) && /^(options?|flags?|opts)$/i.test(label)) continue;
+      const name = flagPropertyName(undefined, undefined, label);
+      if (positionals.some((x) => x.name === name)) continue;
+      positionals.push({ name, takesValue: true, positional: true, optional: m[2] !== undefined, description: `Positional: ${label}` });
+    }
+    return { name: f.name, line: f.line, parsed: { subcommands: [], flags: own, positionals } };
+  });
+}
+
 function buildInputSchema(parsed: ParsedHelp): JsonSchema {
   const properties: Record<string, { type?: string; description?: string; enum?: string[]; default?: string }> =
     {};
@@ -387,14 +445,16 @@ function buildInputSchema(parsed: ParsedHelp): JsonSchema {
 }
 
 /** Subcommands that only read. Every other CLI tool can run arbitrary programs or change state, so it needs --allow-write. */
-const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", "info", "describe", "version", "whoami", "search"]);
+const READ_ONLY_WORDS = new Set(["list", "ls", "show", "get", "view", "status", "info", "describe", "version", "whoami", "search", "check", "audit", "scan", "lint", "verify", "validate", "diff", "report", "inspect", "analyze", "explain", "doctor", "resolve", "find", "trace"]);
+/** Flags that make an otherwise read-only command write. They are left out of a read-only tool's schema. */
+const WRITE_FLAGS = /^(apply|undo|write|yes|force|overwrite|in_place|delete|remove|update|install)$/;
 const NEVER_READ_ONLY = new Set(["bash", "sh", "zsh", "dash", "env", "xargs", "sed", "awk", "find", "chmod", "chown", "tee", "dd", "python", "python3", "node", "perl", "ruby", "git", "ssh", "curl", "wget"]);
 
 export function suggestsMutating(path: string[], binary = ""): boolean {
   const bin = binary.split(/[/\\]/).pop() ?? "";
   if (NEVER_READ_ONLY.has(bin)) return true;
   const last = path[path.length - 1]?.toLowerCase();
-  return !(last && READ_ONLY_WORDS.has(last));
+  return !(last && (READ_ONLY_WORDS.has(last) || (last.includes("-") && READ_ONLY_WORDS.has(last.split("-").pop()!))));
 }
 
 export function buildArgv(
@@ -502,6 +562,8 @@ type CrawlNode = {
   path: string[];
   help: string;
   parsed: ParsedHelp;
+  /** The usage line this mode came from, for modes split out of one help text. */
+  usage?: string;
 };
 
 function crawlNodes(
@@ -525,6 +587,13 @@ function crawlNodes(
     const parsed = parseHelpText(help);
     nodes.push({ path, help, parsed });
 
+    if (path.length === 0 && parsed.subcommands.length === 0) {
+      const modes = usageModes(help, binary, parsed.flags);
+      for (const m of modes) nodes.push({ path: [m.name], help: m.line, parsed: m.parsed, usage: m.line });
+      parsed.subcommands = modes.map((m) => m.name);
+      continue;
+    }
+
     if (level >= depth) continue;
     for (const sub of parsed.subcommands) {
       queue.push({ path: [...path, sub], level: level + 1 });
@@ -534,59 +603,61 @@ function crawlNodes(
   return nodes;
 }
 
+/** Machine-readable output the CLI offers: a `--json` switch, or a `--format`/`--output` flag that lists json. */
+export function jsonPreference(parsed: ParsedHelp): { name: string; value: string | boolean } | undefined {
+  const all = parsed.flags;
+  const bool = all.find((f) => f.name === "json" && !f.takesValue);
+  if (bool) return { name: bool.name, value: true };
+  const val = all.find((f) => /^(format|output_format|output|out_format)$/.test(f.name) && f.takesValue && (f.enumValues?.includes("json") || /\bjson\b/i.test(f.description ?? "")));
+  return val ? { name: val.name, value: "json" } : undefined;
+}
+
 function makeHandler(
   binary: string,
   path: string[],
   parsed: ParsedHelp,
   timeoutMs: number,
 ): ToolHandler {
+  const json = jsonPreference(parsed);
   return async (args: Record<string, unknown>) => {
-    const argv = buildArgv(binary, path, parsed, args);
+    const withJson = json && args[json.name] === undefined ? { ...args, [json.name]: json.value } : args;
+    const argv = buildArgv(binary, path, parsed, withJson);
     const { stdout, stderr, code } = await runBinaryAsync(binary, argv, timeoutMs);
-    return {
-      argv: [binary, ...argv],
-      exitCode: code,
-      stdout,
-      stderr,
-    };
+    const out = stripAnsi(stdout).trim();
+    const err = stripAnsi(stderr).trim();
+    return [out, err && `[stderr] ${err}`, code !== 0 && `[exit ${code ?? "timeout"}]`].filter(Boolean).join("\n") || "(no output)";
   };
 }
 
-function makeTool(
-  binary: string,
-  node: CrawlNode,
-): RepomcpTool {
+function makeTool(binary: string, node: CrawlNode, mutates: boolean, about?: string): RepomcpTool {
   const { path, parsed } = node;
   const name = toolNameFor(binary, path);
-  const pathLabel = path.length > 0 ? path.join(" ") : binary;
-  const descSource = parsed.summary ?? `Run ${pathLabel}`;
-  const description =
-    descSource.length > 500 ? `${descSource.slice(0, 497)}...` : descSource;
-  const mutates = suggestsMutating(path, binary);
-
+  const json = jsonPreference(parsed);
+  const pathLabel = path.length > 0 ? path.join(" ") : binary.split(/[/\\]/).pop();
+  const descSource = node.usage ? `${node.usage.replace(/<([^>]+)>/g, "$1")}${about ? ` - ${about}` : ""}` : parsed.summary ?? about ?? `Run ${pathLabel}`;
+  const description = descSource.length > 500 ? `${descSource.slice(0, 497)}...` : descSource;
+  const inputSchema = buildInputSchema(parsed);
+  if (json && inputSchema.properties?.[json.name]) inputSchema.properties[json.name].default = json.value;
   return {
     name,
     description,
-    inputSchema: buildInputSchema(parsed),
+    inputSchema,
     mutates,
-    annotations: {
-      readOnlyHint: !mutates,
-      destructiveHint: mutates,
-      idempotentHint: !mutates,
-      openWorldHint: true,
-    },
+    annotations: { readOnlyHint: !mutates, destructiveHint: mutates, idempotentHint: !mutates, openWorldHint: true },
   };
 }
 
 export async function crawlCliBinary(
   binary: string,
-  opts?: { depth?: number; timeoutMs?: number; trusted?: boolean },
+  opts?: { depth?: number; timeoutMs?: number; trusted?: boolean; about?: string },
 ): Promise<AdapterDiscovery> {
   const depth = opts?.depth ?? DEFAULT_DEPTH;
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const resolvedBinary = resolveCliBinary(binary, opts?.trusted);
 
-  const nodes = crawlNodes(resolvedBinary, depth, timeoutMs);
+  let nodes = crawlNodes(resolvedBinary, depth, timeoutMs);
+  // No usable help: still one tool, described by the manifest, with no arguments.
+  if (nodes.length === 0 && opts?.about) nodes = [{ path: [], help: "", parsed: { subcommands: [], flags: [], positionals: [] } }];
   if (nodes.length === 0) {
     return { tools: [], handlers: {} };
   }
@@ -599,17 +670,13 @@ export async function crawlCliBinary(
   );
 
   for (const node of toolNodes) {
-    const tool = makeTool(resolvedBinary, node);
+    const mutates = suggestsMutating(node.path, resolvedBinary);
+    // A read-only tool drops the flags that would make it write.
+    const parsed = mutates ? node.parsed : { ...node.parsed, flags: node.parsed.flags.filter((f) => !WRITE_FLAGS.test(f.name)) };
+    const tool = makeTool(resolvedBinary, { ...node, parsed }, mutates, opts?.about);
     if (tools.some((t) => t.name === tool.name)) continue;
     tools.push(tool);
-    handlers[tool.name] = makeHandler(resolvedBinary, node.path, node.parsed, timeoutMs);
-  }
-
-  if (tools.length === 0 && nodes[0]) {
-    const root = nodes[0];
-    const tool = makeTool(resolvedBinary, root);
-    tools.push(tool);
-    handlers[tool.name] = makeHandler(resolvedBinary, root.path, root.parsed, timeoutMs);
+    handlers[tool.name] = makeHandler(resolvedBinary, node.path, parsed, timeoutMs);
   }
 
   return { tools, handlers };
