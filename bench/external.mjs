@@ -185,8 +185,8 @@ async function runOne(bin, e, mock) {
 }
 
 export async function runExternal(bin, names = []) {
-  const group = (e) => (e.fresh3 ? "fresh3" : e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
-  const want = process.env.FRESH3 === "1" ? "fresh3" : process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
+  const group = (e) => (e.niche ? "niche" : e.fresh3 ? "fresh3" : e.fresh2 ? "fresh2" : e.fresh ? "fresh" : e.holdout ? "holdout" : "tuning");
+  const want = process.env.NICHE === "1" ? "niche" : process.env.FRESH3 === "1" ? "fresh3" : process.env.FRESH2 === "1" ? "fresh2" : process.env.FRESH === "1" ? "fresh" : process.env.HOLDOUT === "1" ? "holdout" : "tuning";
   fetchAll(names.length ? names : corpus.filter((e) => group(e) === want).map((e) => e.name));
   const mock = await startMock();
   // HOLDOUT=1 runs only the repos that were not looked at while fixing; default runs the tuning set.
