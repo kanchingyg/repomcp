@@ -13,7 +13,7 @@ const PARSER_LIB = /\b(argparse|optparse|click|typer|docopt|fire|commander|yargs
 /** What a prompt looks like, by language. Reading a file line by line (`while read line`) is not a prompt. */
 const PROMPTS: Record<string, RegExp> = {
   py: /(?<![\w.])(?<!def )(?:raw_)?input\s*\(|\bconsole\.input\(|\bPrompt\.ask\(|\bgetpass\.getpass\(|\bquestionary\.|\binquirer\.|\bprompt_toolkit\b|\bcurses\.wrapper\(|\bcmd\.Cmd\b|\bsys\.stdin\.readline\(/,
-  js: /\breadline\.createInterface\b|\brl\.question\(|\bfrom ["']readline["']|require\(["']readline["']\)|\b(?:inquirer|prompts|enquirer)\b\s*(?:\(|\.prompt)|\bprocess\.stdin\.(?:on|once|setRawMode)\b|\bprompt\(/,
+  js: /\breadline\.createInterface\b|\brl\.question\(|\bfrom ["']readline["']|require\(["']readline["']\)|\b(?:inquirer|prompts|enquirer)\b\s*(?:\(|\.prompt)|(?<![\w.])prompt\(/,
   sh: /\bread\s+(?:-\w*\s+)*-\w*p\w*\b|\bselect\s+\w+\s+in\b/,
   go: /\bbufio\.New(?:Reader|Scanner)\(os\.Stdin\)|\bfmt\.Scan(?:ln|f)?\(|\bsurvey\.Ask|\bpromptui\./,
   rs: /\bstdin\(\)\.read_line\(|\bdialoguer\b|\binquire::/,

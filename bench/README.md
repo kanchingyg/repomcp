@@ -101,3 +101,8 @@ After looking at the first run, one generic fix was made (`niche2-after-fixes-re
 ### Earlier sets after the change (one run each)
 
 Tuning 97% verdict (29/30), sanity 100%, smoke 100%; holdout 100% verdict, sanity 100%, smoke 100%. The one tuning miss is `context7`: ambiguous between its CLI and an OpenAPI file, relabelled `already-mcp` by the owner on 2026-12-05; the same inspect at 9356be1 (before this change) gives the same ambiguous answer, so it is not a regression.
+
+## README examples / hand-rolled argv / interactive (2026-12-05)
+
+niche3 (unseen, rule in `niche3-select.sh` committed first, labelled from READMEs before the first run, run once): verdict 70%, sanity 50%, smoke 50% (`niche3-result.md`). Not tuned on. Misses: carbon-obfuscator (label cli/fit, repomcp says interactive), ics-pa (course scaffold served as tasks), amazon-music (argparse CLI not served), kiss-worker (ambiguous).
+niche and niche2 are now seen. mitool's label was corrected (interactive menu, owner's note). Tuning/holdout rerun once after the change: `tuning-after-readme-result.md` (ejs was wrongly called interactive because it pipes stdin; fixed afterwards and rerun alone), `holdout-after-readme-result.md`.
