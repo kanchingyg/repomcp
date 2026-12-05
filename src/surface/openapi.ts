@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, lstatSync, openSync, readSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
+import { cacheGet, cachePut, sha } from "../cache.js";
 import type { JsonSchema, JsonSchemaProperty, RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import type { Surface } from "./types.js";
@@ -123,9 +124,32 @@ export function findSpecFiles(root: string): string[] {
   return out.sort((a, b) => rank(a) - rank(b) || a.length - b.length);
 }
 
+/** YAML is parsed once per file content: parsing a multi-MB spec costs seconds, reading its JSON form back costs milliseconds. */
+const YAML_CACHE_MIN = 50_000;
+
+function parseYamlCached(text: string): unknown {
+  if (text.length < YAML_CACHE_MIN) return parseYaml(text);
+  const key = `v1-${sha(text)}.json`;
+  const hit = cacheGet("spec", key);
+  if (hit) {
+    try {
+      return JSON.parse(hit);
+    } catch {
+      /* corrupt entry: parse again */
+    }
+  }
+  const doc = parseYaml(text);
+  try {
+    cachePut("spec", key, JSON.stringify(doc));
+  } catch {
+    /* not JSON-representable (cycles, dates): skip caching */
+  }
+  return doc;
+}
+
 export function parseSpecText(text: string): Obj | null {
   try {
-    const doc = text.trimStart().startsWith("{") ? JSON.parse(text) : parseYaml(text);
+    const doc = text.trimStart().startsWith("{") ? JSON.parse(text) : parseYamlCached(text);
     if (doc && typeof doc === "object" && ("openapi" in doc || "swagger" in doc) && "paths" in doc) return doc as Obj;
   } catch {
     /* not a spec */

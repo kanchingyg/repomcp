@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { cacheGet, cachePut, dirFingerprint } from "../cache.js";
 import { childEnv, runEnv } from "../adapters/cli-crawler.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
@@ -144,11 +145,25 @@ function mcpClient(bin: string, argv: string[], env: () => NodeJS.ProcessEnv) {
 }
 
 /** Serve a repo's own MCP server as-is: its tools, schemas and read/write hints, run through the binary the operator installed. */
-export async function mcpSurface(bin: string, name: string, source: string, flags: { allowWrite?: boolean; dryRun?: boolean }, preferred: McpMode = "flag"): Promise<Surface | undefined> {
+export async function mcpSurface(bin: string, name: string, source: string, flags: { allowWrite?: boolean; dryRun?: boolean }, preferred: McpMode = "flag", srcDir?: string): Promise<Surface | undefined> {
   let replies: Map<number, Reply> | undefined;
   let mode: McpMode = preferred;
+  // Starting a Python or Node server just to list its tools costs seconds: the list is a function of the source tree and the installed binary.
+  const cacheKey = srcDir ? `v1-${dirFingerprint(srcDir, [bin])}-${preferred}.json` : undefined;
+  const hit = cacheKey ? cacheGet("mcp-tools", cacheKey) : undefined;
+  if (hit) {
+    try {
+      const c = JSON.parse(hit) as { mode: McpMode; tools: unknown[] };
+      if (c.tools.length) {
+        replies = new Map([[1, { result: { tools: c.tools } }]]);
+        mode = c.mode;
+      }
+    } catch {
+      /* corrupt entry: ask the server */
+    }
+  }
   // A registry manifest says "MCP server" but not how to start it: try the preferred way, then the other.
-  for (const m of [preferred, preferred === "flag" ? "stdio" : "flag"] as McpMode[]) {
+  for (const m of replies ? [] : ([preferred, preferred === "flag" ? "stdio" : "flag"] as McpMode[])) {
     try {
       // List with --allow-write so state-changing tools show up too; repomcp hides them unless the operator allows them.
       const r = await mcpSession(bin, m === "flag" ? ["--mcp", "--allow-write", "--dry-run"] : [], [{ id: 1, method: "tools/list" }], childEnv(), 8000);
@@ -162,6 +177,7 @@ export async function mcpSurface(bin: string, name: string, source: string, flag
     }
   }
   if (!replies) return undefined;
+  if (cacheKey && !hit) cachePut("mcp-tools", cacheKey, JSON.stringify({ mode, tools: replies.get(1)?.result?.tools ?? [] }));
   const listed = (replies.get(1)?.result?.tools ?? []) as { name: string; description?: string; inputSchema?: RepomcpTool["inputSchema"]; annotations?: RepomcpTool["annotations"] }[];
   if (!listed.length) return undefined;
   const tools: RepomcpTool[] = listed.map((t) => ({
