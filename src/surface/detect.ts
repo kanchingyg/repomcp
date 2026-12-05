@@ -112,7 +112,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       primary?.kind === "openapi" && s.kind === "cli"
         ? "a CLI next to an API spec usually wraps the same API; the spec is the precise contract (use --surface cli to serve it instead)"
         : `not the primary surface (use --surface ${s.kind})`;
-    skipped.push({ kind: s.kind, source: s.source, why });
+    skipped.push({ kind: s.kind, source: s.kind === "cli" ? `${s.label} (${s.source})` : s.source, why });
   }
 
   let kind: RepoKind;

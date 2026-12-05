@@ -174,8 +174,9 @@ function parseDefaultFromText(text: string): string | undefined {
   return m?.[1]?.trim();
 }
 
+// -s, --long VALUE  desc  |  --long=VALUE  desc  |  --long <v>  desc  |  --long int  desc  |  --long  desc
 const FLAG_LINE_RE =
-  /^\s*(?:(-[A-Za-z])\s*,\s*)?(--(?:\[no-\])?[\w-]+)(?:\s+([A-Z][\w-]*))?(?:\s+(\[[\w.-]+\]|<[^>]+>|\S+))?\s*(.*)$/;
+  /^\s*(?:(-[A-Za-z])(?:\s*,\s*|\s+))?(--(?:\[no-\])?\w[\w-]*)(?:[=\s]\s*(<[^>]+>|\[[^\]]+\]|[A-Z][A-Z0-9_]*(?:\.\.\.)?|(?:string|strings|int|uint|float|number|duration|file|path|list)))?(?:\s+|$)(.*)$/;
 
 const USAGE_POSITIONAL_RE = /<?([\w.-]+)>?|\[([\w.-]+)\]/g;
 
@@ -192,11 +193,13 @@ export function parseHelpText(help: string): ParsedHelp {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-    if (!summary && trimmed.length > 0 && !/^usage:/i.test(trimmed) && !/^options?:/i.test(trimmed)) {
-      summary = trimmed;
+    if (!summary && /[a-z]{3,}.* .*[a-z]{3,}/i.test(trimmed) && !/^usage:?/i.test(trimmed) && !/^options?:/i.test(trimmed) && !/<[^>]*@[^>]*>|^[\w.-]+ v?\d[\w.+-]*$/.test(trimmed)) {
+      const para = [trimmed];
+      for (let j = i + 1; j < lines.length && lines[j].trim(); j++) para.push(lines[j].trim());
+      summary = para.join(" ");
     }
 
-    if (/^(sub)?commands?:/i.test(trimmed) || /^available commands/i.test(trimmed)) {
+    if (!/^\s/.test(line) && /^[\w ]*commands?:?$/i.test(trimmed) || /^available commands/i.test(trimmed)) {
       inCommands = true;
       continue;
     }
@@ -206,7 +209,7 @@ export function parseHelpText(help: string): ParsedHelp {
       } else {
         const cmdMatch = line.match(/^\s{2,}([\w:@.-]+)\s{2,}/) ?? line.match(/^\s{2,}([\w:@.-]+)\s+/);
         if (cmdMatch) {
-          const name = cmdMatch[1];
+          const name = cmdMatch[1].replace(/[:,]+$/, "");
           if (name && !seenSub.has(name) && !/^-/.test(name)) {
             seenSub.add(name);
             subcommands.push(name);
@@ -220,14 +223,14 @@ export function parseHelpText(help: string): ParsedHelp {
     if (flagMatch) {
       const short = flagMatch[1]?.slice(1);
       let longRaw = flagMatch[2];
-      const valueKind = flagMatch[4];
-      const rest = (flagMatch[5] ?? "").trim();
+      const valueKind = flagMatch[3];
+      let rest = (flagMatch[4] ?? "").trim();
+      const nextLine = lines[i + 1] ?? "";
+      if (!rest && nextLine.trim() && !/^\s*-/.test(nextLine) && nextLine.search(/\S/) > line.search(/\S/)) rest = nextLine.trim();
       const negatable = longRaw.includes("[no-]");
       longRaw = longRaw.replace(/\[no-\]/, "no-");
       const long = longRaw.startsWith("--") ? longRaw.slice(2) : longRaw;
-      const takesValue =
-        Boolean(valueKind) &&
-        (valueKind.startsWith("<") || valueKind.startsWith("[") || /^[A-Z]/.test(valueKind));
+      const takesValue = Boolean(valueKind);
       const name = flagPropertyName(longRaw, short);
       if (seenFlag.has(name)) continue;
       seenFlag.add(name);
@@ -243,6 +246,20 @@ export function parseHelpText(help: string): ParsedHelp {
         defaultValue,
         enumValues,
       });
+      continue;
+    }
+
+    if (/^(positional )?arguments?:?$/i.test(trimmed)) {
+      for (let j = i + 1; j < lines.length && (!lines[j].trim() || /^\s/.test(lines[j])); j++) {
+        const am = /^\s+(<([\w][\w.-]*)>|\[([\w][\w.-]*)\])(?:\.\.\.)?(?:\s{2,}(.*))?$/.exec(lines[j]);
+        if (!am) continue;
+        const label = am[2] ?? am[3];
+        const pname = flagPropertyName(undefined, undefined, label);
+        if (seenFlag.has(pname)) continue;
+        seenFlag.add(pname);
+        const next = lines[j + 1]?.trim();
+        positionals.push({ name: pname, takesValue: true, positional: true, optional: Boolean(am[3]), description: am[4]?.trim() || next || `Positional: ${label}` });
+      }
       continue;
     }
 
@@ -340,7 +357,7 @@ function buildInputSchema(parsed: ParsedHelp): JsonSchema {
 }
 
 function suggestsMutating(path: string[], helpText: string, summary?: string): boolean {
-  const blob = `${path.join(" ")} ${summary ?? ""} ${helpText}`.slice(0, 8000);
+  const blob = `${path.join(" ")} ${summary ?? ""}`;
   return MUTATE_RE.test(blob);
 }
 

@@ -54,6 +54,8 @@ const SPEC_NAME = /^(openapi|swagger|api-?spec|api)([.-][\w.-]*)?\.(json|ya?ml)$
 const MAX_FILES = 6000;
 const MAX_SPEC_BYTES = 8 * 1024 * 1024;
 const MAX_SNIFF_BYTES = 4 * 1024 * 1024;
+// Oddly named files in test/mock dirs are fixtures, not the repo's API.
+const TEST_DIR = /(^|\/)(tests?|testdata|fixtures?|__tests__|mocks?|__mocks__|e2e)\//i;
 const DATA_FILE = /\.(json|ya?ml)$/i;
 const SPEC_KEY = /(^|\n)\s*"?(openapi|swagger)"?\s*:\s*"?[23]/;
 
@@ -101,7 +103,7 @@ export function findSpecFiles(root: string): string[] {
       }
       seen++;
       if (st.isDirectory()) stack.push(abs);
-      else if (SPEC_NAME.test(e) ? st.size <= MAX_SPEC_BYTES : DATA_FILE.test(e) && st.size <= MAX_SNIFF_BYTES && looksLikeSpec(abs)) out.push(abs);
+      else if (SPEC_NAME.test(e) ? st.size <= MAX_SPEC_BYTES : DATA_FILE.test(e) && st.size <= MAX_SNIFF_BYTES && !TEST_DIR.test(relative(root, abs)) && looksLikeSpec(abs)) out.push(abs);
     }
   }
   const rank = (p: string) => (/(^|\/)(tests?|fixtures?|__tests__|examples?|samples?|node_modules)\//i.test(relative(root, p)) ? 1 : 0);
