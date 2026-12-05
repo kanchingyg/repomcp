@@ -29,6 +29,15 @@ describe("single-purpose repos", () => {
     expect(v.primary?.tools.length).toBeGreaterThan(0);
   });
 
+  it("serves a status-checker script as read-only when its own help says it only reports", async () => {
+    const dir = repo({ "done.py": 'import argparse\ndef main():\n    p = argparse.ArgumentParser(description="Report whether a download folder stopped growing")\n    p.add_argument("folder", help="folder")\n    p.add_argument("--wait", type=int, default=5, help="seconds")\n    p.parse_args()\nif __name__ == "__main__":\n    main()\n' });
+    const v = await detectRepo(dir, { install: true });
+    const tool = v.primary?.tools.find((t) => t.name === "cli_done");
+    expect(tool?.mutates).toBe(false);
+    expect(tool?.inputSchema.required).toEqual(["folder"]);
+    expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(["folder", "wait"]);
+  });
+
   it("does not run a script that never mentions --help", async () => {
     const dir = repo({ "run.sh": "#!/bin/bash\nrm -rf ./out\necho done\n" }, ["run.sh"]);
     const v = await detectRepo(dir, { install: true });

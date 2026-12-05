@@ -74,3 +74,7 @@ Two things changed how the numbers read:
 - **"8k fit" was mostly a build problem.** In fresh3 it read 60% because labelled-fit repos whose CLI failed to build have no listing at all and counted as not fitting. Every listing that was served fit in 8000 tokens. The failures were builds: a pnpm `devEngines` check that npx enforces inside the package dir (now run from a neutral dir), a 300 s install timeout reported as no cause (now 600 s, and named), and an MCP server whose build needs a toolchain this box lacks.
 
 Other changes behind the numbers: MCP-server detection by dependency, name, keywords, `server.json` and the README's `mcpServers` snippet; TUI apps, benchmark/demo routes and few-route test code no longer score as interfaces; single scripts, Makefile/justfile/npm-script tasks and one-file HTTP utilities are served (covered by `test/niche.test.ts`, not by pinned repos); inspection has a 10 s budget with partial results.
+
+## Niche set (2026-12-05)
+
+`NICHE=1 node bench/eval.mjs --external`: 10 tiny public repos (<= 20 files) picked by `bench/niche-select.sh` (written and committed before any candidate was looked at; three amendments, each before cloning, are listed in the script), labelled from each README, pinned by commit, run once. Result in `niche-result.md`.

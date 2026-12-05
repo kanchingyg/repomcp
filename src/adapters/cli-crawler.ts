@@ -352,7 +352,17 @@ export function parseHelpText(help: string): ParsedHelp {
       const usageBody = oneToken(trimmed.replace(/^usage:\s*/i, ""));
       const tokens = usageBody.split(/\s+/);
       let pastBinary = false;
+      let inOption = false;
       for (const tok of tokens) {
+        // `[--wait WAIT]`: the second token is the flag's value, not a positional.
+        if (inOption) {
+          if (tok.endsWith("]")) inOption = false;
+          continue;
+        }
+        if (pastBinary && /^\[--?[\w-]/.test(tok) && !tok.endsWith("]")) {
+          inOption = true;
+          continue;
+        }
         if (!pastBinary) {
           if (!/^[\w.-]+$/.test(tok) && !tok.includes("/")) continue;
           pastBinary = true;
@@ -501,7 +511,7 @@ const NEVER_READ_ONLY = new Set(["bash", "sh", "zsh", "dash", "env", "xargs", "s
 
 /** Flags that make a search/filter program write, run another program or open a port. Left out of a single command that is served read-only. */
 const FILTER_UNSAFE_FLAGS = /^(exec|exec_batch|execute|pre|pre_glob|delete|rm|in_place|inplace|write|output|out|force|overwrite|install|upgrade|kill|edit|fix|apply|commit|push|publish|deploy|serve|listen|daemon|watch|clean|prune|update|yes|undo|remove|unsafe\w*|download|session|continue|save|backup|log_?file|split\w*|inplace)$/;
-const FILTER_WORDS = /\b(search(?:es)?|find|grep|list|show|print|display|query|inspect|lint|check|validate|diff|count|extract|parse|process(?:or)?|filter|transform|select|template|render|convert)\b/i;
+const FILTER_WORDS = /\b(search(?:es)?|find|grep|list|show|print|display|query|inspect|lint|check|validate|diff|count|extract|parse|process(?:or)?|filter|transform|select|template|render|convert|report(?:s)?|status|whether|monitor|ping|reachab\w*|uptime|latency)\b/i;
 const NOT_FILTER_WORDS = /\b(server|serve|daemon|watch|deploy|install|publish|build|migrate|delete|remove|create|init|generate|edit|upload|sync|run|execute)\b/i;
 /** A flag that turns a writing command into a preview, in order of preference. */
 const PREVIEW_FLAGS = ["dry_run", "dryrun", "check", "diff"];

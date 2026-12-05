@@ -35,6 +35,29 @@ In order of evidence (each candidate is scored; the winner is served only when i
 
 Anything that runs the repo's code to read it (`--help` of a script, a CLI that must be built) waits for `--install`. A script that never mentions `--help` handling is not run at all: asking for help could execute it. Tasks that do not read as read-only (`deploy`, `backup`) stay hidden until `--allow-write`.
 
+## Example: a 20-line script becomes a tool
+
+`examples/download_done.py` checks whether a download folder stopped growing (argparse, standard library only).
+
+```
+$ repomcp inspect examples
+fit: no  kind: cli  download_done (script) was found but serves nothing yet: ... Rerun with --install: repomcp then runs `python3 download_done.py --help` ...
+$ repomcp inspect examples --install        # runs the script's --help once: trusted code only
+fit: yes  kind: cli  Single script (download_done.py) with 2 commands.
+$ repomcp tools examples --install
+r cli_download_done(wait?, folder)  Report whether a download folder stopped growing
+r download_done_usage(command?)  Show the usage text of download_done, or of one subcommand (read-only)
+$ repomcp add examples --for claude --install
+claude mcp add examples -- npx -y @kanchingyg/repomcp serve /path/to/examples --install
+```
+
+The agent then sees `cli_download_done` and calls it like any tool (tested through a stdio session):
+
+```
+> tools/call cli_download_done {"folder": "/tmp/dl", "wait": 1}
+< still downloading (3 -> 11 bytes)      (or: done (3 -> 3 bytes))
+```
+
 ## Commands
 
 ```
