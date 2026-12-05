@@ -2,13 +2,13 @@ import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { cliSurface, findDeclaredClis, installCause, installCli, isToolDirBinary, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
 import { declaresMcp, mcpSurface, type McpLaunch, type McpMode } from "./mcp.js";
-import { claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
+import { MCP_NAME, claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
 import { findScripts, findTasks, scriptCli, scriptShim, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
 import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
 import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface, type StaticRoute } from "./routes.js";
-import { FIT_MIN, decide, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
+import { FIT_MIN, decide, readmeProse, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
 import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
 
 export type DetectOptions = {
@@ -178,6 +178,8 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   addSmall();
   const unsafeHint = unsafeScripts.length && !scripts.length ? (`Scripts found but not served, because nothing says they handle --help safely (asking for help could run them): ${unsafeScripts.slice(0, 3).join(", ")}. Give one an argparse/click/getopts help, or wrap it in a Makefile target.`) : undefined;
 
+  const prose = readmeProse(root).slice(0, 600);
+  const mcpProduct = ([...names].some((n) => /mcp/.test(n)) || mcpPkgs.some((p) => p.score >= 70 && MCP_NAME.test(p.name)) || (facts().headline.has("mcp") && !facts().headline.has("api") && !facts().headline.has("app"))) && !/\b(proxy|bridge|gateway|adapter|inspector|to[- ]openapi)\b/i.test(prose);
   // An MCP server is not wrapped: say so and show how to use it as it is.
   let existing: Entry | undefined;
 
@@ -205,13 +207,14 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       else if (d.state === "ambiguous") ambiguous = d.shortlist;
     }
     if (!chosen) break;
-    if (!opts.surface && chosen.cand.kind === "mcp") {
+    // Only a project that is about MCP counts as "already an MCP server". A product with an MCP mode (an API server, a docs tool, an MCP-to-OpenAPI proxy) keeps its real purpose.
+    if (!opts.surface && chosen.cand.kind === "mcp" && mcpProduct) {
       existing = chosen;
       chosen = undefined;
       break;
     }
     surfaces.length = 0;
-    const built = reuse.get(chosen) ?? (await buildSurface(chosen, root, opts, hints, opts.surface === "cli"));
+    const built = reuse.get(chosen) ?? (await buildSurface(chosen, root, opts, hints, opts.surface === "cli" || chosen.cand.kind === "mcp"));
     reuse.set(chosen, built);
     refineSurface(built.surface);
     surfaces.push(built.surface);

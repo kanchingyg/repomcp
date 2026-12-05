@@ -19,5 +19,3 @@ Harvest result: nothing was ported as is. The route patterns, comment stripping 
 | `src/adapters/docs-bm25.ts` | BM25 search over repo docs |
 | `test/repomcp.test.ts`, `test/curate.test.ts`, `test/builtin-catalog.test.ts`, `test/readme-tools.test.ts` | Tests for the above (bridge tests moved to `test/bridge.test.ts`) |
 | CLI: `--legacy`, `init`, `embed`, `wrap`, `--tools`, `--max-tools` | Entry points of the old pipeline |
-
-Still present only because `src/bridge.ts` re-exports them (remove together with those exports): `src/harnesses.ts` (harness config files), `src/dirty-parser.ts` (tool-call parsing for weak models), `src/providers.ts` (provider request shims), `src/checkpoints.ts` (context guard, model probes), `src/introspect.ts` (export scan; `introspectRepoFull` is now a stub).

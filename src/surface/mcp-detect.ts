@@ -31,7 +31,7 @@ export type McpPackage = {
 export const MCP_NAME = /(^|[-_./@])mcp([-_./]|$)|mcpserver|mcp-server|model-?context-?protocol/i;
 const SDK = /@modelcontextprotocol\/sdk|["'\s]fastmcp\b|["'\s]mcp(?:\[[^\]]*\])?\s*(?:[>=<~!;"',]|$)|mcp-framework|@mcp\/|\brmcp\b|mark3labs\/mcp-go|modelcontextprotocol\/go-sdk/m;
 /** An MCP SDK that is the thing itself (client, framework, SDK repos), not a server built with it. */
-const SDK_SELF = /^(@modelcontextprotocol\/|mcp$|fastmcp$|mcp-framework$|mcp-use$|mcp-agent$)/i;
+const SDK_SELF = /^(@modelcontextprotocol\/(?!server-)|mcp$|fastmcp$|mcp-framework$|mcp-use$|mcp-agent$)/i;
 
 const SKIP = new Set(["node_modules", ".git", "dist", "build", ".venv", "venv", "target", "vendor", "__pycache__", "tests", "test", "examples", "example", "fixtures", "testdata", "docs", "e2e", "sample", "samples", "demo", "demos"]);
 
