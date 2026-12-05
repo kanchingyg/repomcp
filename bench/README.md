@@ -11,7 +11,8 @@ FRESH=1 node bench/eval.mjs --external         # 10 repos added after round 3, l
 FRESH2=1 node bench/eval.mjs --external        # 20 repos picked by bench/fresh2-select.sh (a fixed written rule), labelled before the first run, run once
 FRESH3=1 node bench/eval.mjs --external        # 25 repos picked by bench/fresh3-select.sh, same discipline
 NICHE=1 / NICHE2=1 node bench/eval.mjs --external   # 10 tiny repos each (niche-select.sh / niche2-select.sh); both are SEEN now (tuned on, `seen: true` in corpus.json)
-NICHE3=1 node bench/eval.mjs --external        # 10 tiny repos picked by niche3-select.sh (rule committed first), labelled before the first run, run once
+NICHE3=1 node bench/eval.mjs --external        # 10 tiny repos picked by niche3-select.sh (rule committed first), labelled before the first run, run once; SEEN now
+NICHE4=1 node bench/eval.mjs --external        # 10 tiny repos picked by niche4-select.sh, same discipline, run once; the last unseen set
 node bench/verdicts.mjs [group|name ...]       # verdict-only pass (no install, no smoke) for calibrating ranks
 
 node bench/eval.mjs --external petstore black  # some by name
@@ -56,53 +57,41 @@ Each is listed so the holdout numbers can be read honestly.
 
 - real-command smoke (round 4): the `<bin>_version` probe no longer counts as a real command (like usage/help it only proves the binary runs). Numbers before this change counted it and are not comparable: tuning 3/10, old holdout 1/4, fresh1 1/5 on the stricter definition. The remaining misses are CLIs whose read-only commands all need an argument or an environment (flask routes, rg PATTERN, zoxide query on an empty db).
 
-## Final round (2026-12-05)
+## Final numbers (2026-12-05)
 
-Every set run once after the last change (details in `final-result.md`):
+Each set is stored as `bench/<set>-result.md` (only the latest run per set is kept). Every set was run once after the last code change.
 
-| Set | Repos | Verdict | Ambiguous | Sanity | Smoke default / 8k | 8k fit | Leaks |
-|---|---|---|---|---|---|---|---|
-| tuning | 30 | 97% | 3% | 100% | 100% / 100% | 100% | 0 |
-| holdout | 11 | 100% | 0% | 100% | 100% / 100% | 100% | 0 |
-| fresh | 10 | 100% | 0% | 100% | 100% / 100% | 100% | 0 |
-| fresh2 (seen) | 20 | 95% | 0% | 57% | 71% / 71% | 71% | 0 |
-| fresh3 (seen) | 25 | 96% | 8% | 100% | 88% / 88% | 100% | 0 |
+| Set | Repos | Verdict | Ambiguous | Sanity | Smoke default / 8k | 8k fit | Leaks | Status |
+|---|---|---|---|---|---|---|---|---|
+| tuning | 30 | 97% | 3% | 100% | 100% / 100% | 100% | 0 | tuned on |
+| holdout | 11 | 100% | 0% | 100% | 100% / 100% | 100% | 0 | seen |
+| fresh | 10 | 90% | 0% | 86% | 86% / 86% | 86% | 0 | tuned on |
+| fresh2 | 20 | 95% | 0% | 71% | 86% / 86% | 86% | 0 | tuned on |
+| fresh3 | 25 | 88% | 8% | 100% | 88% / 88% | 100% | 0 | tuned on |
+| niche | 10 | 100% | 0% | 100% | 60% / 60% | 100% | 0 | tuned on |
+| niche2 | 10 | 90% | 0% | 100% | 67% / 67% | 100% | 0 | tuned on |
+| niche3 | 10 | 100% | 0% | 100% | 75% / 75% | 100% | 0 | tuned on (first run was 70% / 50% / 50%) |
+| **niche4** | 10 | **80%** | 0% | 67% | 33% / 33% | 67% | 0 | **unseen, first and only run** |
 
-Read these honestly: fresh2 and fresh3 were tuned on, so they are no longer unseen. The last unseen number is fresh3's first run (before this round): verdict 72%, sanity 60%, smoke 60%. fresh4 was planned and skipped on purpose, so generalization after this round is unmeasured.
+Read these honestly:
 
-Two things changed how the numbers read:
+- **The only number that says how it generalizes is the first run of an unseen set.** For tiny repos that is niche2 80%, niche3 70%, niche4 80% verdict (mean 77%), with tool-list sanity 86 / 50 / 67% and smoke 57 / 50 / 33%. Bigger unseen repos: fresh3's first run was 72% verdict. Every other row was tuned on, so it only shows that the fixes work.
+- niche4 was run once after the fixes for niche3 were committed (7ed1a7a), with its rule committed first (3a25203) and its labels committed before the run (1c36c7e). Its two misses were not tuned on: `tokentap` (labelled app/no from its README, a live dashboard plus a launcher; repomcp serves its six subcommands, which is arguable because the README also documents `start`, `claude`, `run` with options and a TUI that blocks) and `tor-relay-scanner-go` (a Go `main` at `cmd/main.go` with no subdirectory is not found as a declared command: a real static-detection gap, left unfixed so the number stays the first-run number). Sanity and smoke are low because a labelled-fit repo that is missed counts against them, and because the three fit repos write files or need the network, so `@readonly` finds no call to try (`codex-intel-converter`).
+- Rerun of the seen sets after this round: no regression came from this round's changes. fresh dropped to 90% (`gum` is interactive, from the previous round) and fresh3 to 88% (`yazi`, `bichon`, `aw-server-rust` are served as CLIs; the same answer comes from the commit before this round). niche2 went from 80% to 90% (`mitool` was relabelled earlier).
+- **Labels changed after seeing a result (this round).** `carbon-obfuscator` was `cli/fit`, written from a README that shows no options. The program asks for the file name with `input()` and has no argument parser, so repomcp's "interactive, not served" is right; the label is now `cli/no` with a `relabeled` note. Without that change niche3 would read 90% after the fixes. Earlier changes: `web3astral`, `utm`, `mitool` (see below), and the 13 `mcp/fit` entries relabelled `already-mcp/no` by owner decision.
 
-- **Labels changed (owner decision, 2026-12-05).** repomcp no longer wraps a repo that already is an MCP server; it answers `kind: already-mcp`, `fit: false`, with the command to use. The 13 corpus entries that were labelled `mcp/fit` (mcp-time, mcp-memory, mcp-seqthink, mcp-fetch, context7, notion-mcp, mcp-everything, mcp-git, blender-mcp, dsh-ig5, trendradar, brightdata-mcp, chrome-devtools-mcp) are now `already-mcp/no` and carry a `relabeled` note. The old `mcp/fit` numbers on those repos are not comparable.
-- **"8k fit" was mostly a build problem.** In fresh3 it read 60% because labelled-fit repos whose CLI failed to build have no listing at all and counted as not fitting. Every listing that was served fit in 8000 tokens. The failures were builds: a pnpm `devEngines` check that npx enforces inside the package dir (now run from a neutral dir), a 300 s install timeout reported as no cause (now 600 s, and named), and an MCP server whose build needs a toolchain this box lacks.
+### What the niche3 misses were (classes, all generic)
 
-Other changes behind the numbers: MCP-server detection by dependency, name, keywords, `server.json` and the README's `mcpServers` snippet; TUI apps, benchmark/demo routes and few-route test code no longer score as interfaces; single scripts, Makefile/justfile/npm-script tasks and one-file HTTP utilities are served (covered by `test/niche.test.ts`, not by pinned repos); inspection has a 10 s budget with partial results.
+- `amazon-music` (argparse CLI not served): the command is declared in `setup.py`, its parser is in the entry module, and the README opens by describing a hosted API, which scored the declared command below the bar; and the package installs without its dependencies, so `amz --help` crashes and the crawl found nothing. Fixes: a declared python/node command whose options are readable from source and that the README calls with arguments gets a documented-command score; static options are used also when the installed command dies on `--help`.
+- `ics-pa` (course scaffold served as tasks): a README about assignments, labs or students in a class, or a Makefile with a `submit`/`grade` target next to such words, marks a scaffold. Its candidates lose 45 points and the verdict is not-fit with that cause.
+- `kiss-worker` (ambiguous, nothing listed): npm scripts that are only lifecycle names (`start`, `deploy`, `secret`) are not a toolbox; and an ambiguous shortlist now drops candidates that would list no tool, serves the one that remains, and shows each remaining candidate's tools.
+- `carbon-obfuscator`: the label was wrong (above).
+- Sanity 50% was not a separate class: labelled-fit repos that were not served count as failing sanity, so it followed the three misses above.
 
-## Niche set (2026-12-05, first run)
+### History of this benchmark (details kept in this file, result files only for the latest run)
 
-`NICHE=1 node bench/eval.mjs --external`: 10 tiny public repos (<= 20 files) picked by `bench/niche-select.sh` (written and committed before any candidate was looked at; three amendments, each before cloning, are listed in the script), labelled from each README, pinned by commit, run once. Result in `niche-result.md`.
-
-### Niche set, rerun after static option extraction (seen)
-
-`niche-result.md` is the first run (2026-12-05, before static extraction): verdict 70%, smoke 40%. `niche-rerun-result.md` is the same 10 repos after repomcp learned to read options from source (`NICHE=1 node bench/eval.mjs --external`): **verdict 100%, sanity 100%, smoke 40%**. This set is seen: it was looked at before the fixes (gittools' shell scripts and the script-collection rule were tuned on it), so it measures that the fixes work, not how well they generalize.
-
-Two honesty notes. (1) The `web3astral` label was wrong and is corrected in `corpus.json` (was `library/no`; it is a hardhat project whose `package.json` scripts are a task runner, which repomcp serves by design; the old label counted as a miss in the first run, which is why that run's 70% would be 80% with the corrected label). The correction was made after the first run, on the owner's note. (2) Smoke stays 40% because the label convention is `@readonly` with no arguments: `mpo` and `reachability-checker` now expose their real required positionals (so the empty call is rejected, correctly) and `gittools` has only writing tools (its three scripts write files). That measures the label convention, not tool quality.
-
-## Niche2 (unseen, 2026-12-05)
-
-`NICHE2=1 node bench/eval.mjs --external`: 10 tiny repos (<= 20 files) picked by `bench/niche2-select.sh`, a rule written and committed (ebbfd3c) before any candidate was looked at and before the static extraction was written (pairs of keyword and language different from the niche set's; second eligible result by stars; fallback pass written in the script). Labelled from each README before the first run (commit "bench: niche2 set"), run once: `niche2-result.md`.
-
-**First run: verdict 80% (8/10), tool-list sanity 86%, smoke 57%**, no leaks, median inspect 0.4 s. The two misses:
-
-- `utm` (labelled `library/no`): the README documents a Python library, but `pyproject.toml` declares a console script `utm-converter` with `latlon` and `utm` subcommands, and repomcp served it. The README-derived label is the one that is wrong here; it is kept as written.
-- `mitool` (labelled `cli/fit`): the README says `mitool`; the program is an interactive menu that reads `sys.argv[1]` by hand, so there are no options to read and repomcp says "not a fit". Arguably the right answer, the label stays.
-
-After looking at the first run, one generic fix was made (`niche2-after-fixes-result.md`): in a script collection, runnable scripts without an option parser (shebang or executable bit) become a tool with free `args` (macadmin-scripts went from 1 tool to the 3 its README names), and one-line shell `usage(){ ...; }` functions no longer swallow the rest of the file. Verdict, sanity and smoke did not change, and niche2 is seen from that point on.
-
-### Earlier sets after the change (one run each)
-
-Tuning 97% verdict (29/30), sanity 100%, smoke 100%; holdout 100% verdict, sanity 100%, smoke 100%. The one tuning miss is `context7`: ambiguous between its CLI and an OpenAPI file, relabelled `already-mcp` by the owner on 2026-12-05; the same inspect at 9356be1 (before this change) gives the same ambiguous answer, so it is not a regression.
-
-## README examples / hand-rolled argv / interactive (2026-12-05)
-
-niche3 (unseen, rule in `niche3-select.sh` committed first, labelled from READMEs before the first run, run once): verdict 70%, sanity 50%, smoke 50% (`niche3-result.md`). Not tuned on. Misses: carbon-obfuscator (label cli/fit, repomcp says interactive), ics-pa (course scaffold served as tasks), amazon-music (argparse CLI not served), kiss-worker (ambiguous).
-niche and niche2 are now seen. mitool's label was corrected (interactive menu, owner's note). Tuning/holdout rerun once after the change: `tuning-after-readme-result.md` (ejs was wrongly called interactive because it pipes stdin; fixed afterwards and rerun alone), `holdout-after-readme-result.md`.
+- Round 3 fresh2 first run, fresh3 first run (72% / 60% / 60%), niche first run (70% verdict, 40% smoke; 100% after static option extraction), niche2 first run (80% / 86% / 57%), niche3 first run (70% / 50% / 50%).
+- repomcp no longer wraps a repo that already is an MCP server (`kind: already-mcp`, `fit: false`, with the command to use); 13 corpus entries were relabelled for that (owner decision, 2026-12-05).
+- "8k fit" was mostly a build problem: labelled-fit repos whose CLI failed to build have no listing at all and counted as not fitting. Every listing that was served fit in 8000 tokens.
+- niche `web3astral` was labelled `library/no` but is a hardhat task runner, served by design; corrected on the owner's note, which is why the first niche run's 70% would be 80% with the right label. niche2 `utm` (label `library/no`, but `pyproject.toml` declares a console script) and `mitool` (label `cli/fit`, but an interactive menu; corrected with the owner's note) were kept or corrected as stated in `corpus.json`.
+- Generic fixes made after a first run, each before the set was called seen: script collections list runnable scripts without an option parser as a tool with free `args`; one-line shell `usage(){ ...; }` functions no longer swallow the file; a README example is evidence of shape for a hand-rolled script; interactive programs (menus, `input()` prompts) are reported as such, and piping stdin is not a prompt (`ejs`).

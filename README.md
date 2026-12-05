@@ -209,6 +209,16 @@ With `--json`, errors are also printed on stdout as `{"ok":false,"error":{"code"
 
 ### How well it works
 
-Measured on 96 public repos (`bench/`, details and caveats in `bench/README.md`): 100% verdict on the 30 tuning and 11 holdout repos, 95-96% on the two later sets, but those two were tuned on. The last numbers on repos that had never been looked at (fresh3, first run) were **72% verdict, 60% tool-list sanity, 60% smoke**, and generalization since then is unmeasured. Expect a miss on roughly one unfamiliar repo in four to five; `inspect` and `tools` are cheap, so look before you `add`. Tiny repos (single scripts, script collections, one-file utilities) have their own sets (`bench/README.md`): `niche`, first run 70% verdict and 40% smoke, then 100% / 40% after static option extraction (seen, so it only shows the fixes work); `niche2`, 10 new repos picked by a rule committed before looking, one run: **80% verdict, 86% tool-list sanity, 57% smoke** (two misses, both discussed there). Smoke is low mostly because a tiny CLI that only writes has no read-only call to try.
+Final numbers (`bench/README.md` has every set, the labels, and what was tuned on). Only the first run of a set that had never been looked at says how it generalizes:
+
+| Set | Repos | Verdict | Tool-list sanity | Smoke | Status |
+|---|---|---|---|---|---|
+| tuning | 30 | 97% | 100% | 100% | tuned on |
+| holdout | 11 | 100% | 100% | 100% | seen |
+| fresh / fresh2 / fresh3 | 10 / 20 / 25 | 90% / 95% / 88% | 86% / 71% / 100% | 86% / 86% / 88% | tuned on (fresh3 first run: 72% / 60% / 60%) |
+| niche / niche2 / niche3 | 10 each | 100% / 90% / 100% | 100% each | 60% / 67% / 75% | tuned on (first runs: niche2 80 / 86 / 57, niche3 70 / 50 / 50) |
+| **niche4** | 10 | **80%** | 67% | 33% | **unseen, run once** |
+
+Expect a miss on roughly one unfamiliar tiny repo in four to five (unseen tiny sets: 80%, 70%, 80% verdict), and on more for the tool list and smoke call: a fit repo that is missed counts against both, and a CLI that only writes has no read-only call to try. Known gap: a Go `main` directly in `cmd/` (no subfolder) is not found as a declared command. `inspect` and `tools` are cheap, so look before you `add`.
 
 MIT.
