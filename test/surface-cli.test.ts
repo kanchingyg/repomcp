@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crawlCliBinary, jsonPreference, looksLikeHelp, parseHelpText, stripAnsi, suggestsMutating, usageModes } from "../src/adapters/cli-crawler.js";
-import { manifestAbout, tomlTableKeys } from "../src/surface/cli.js";
+import { findDeclaredClis, manifestAbout, tomlTableKeys } from "../src/surface/cli.js";
 
 describe("help parsing", () => {
     it("skips version/author lines, joins the summary paragraph, reads =VALUE flags and block positionals", () => {
@@ -136,5 +136,21 @@ describe("clean CLI output", () => {
         const d = await crawlCliBinary(bin, { trusted: true, about: "Shows PATH shadowing." });
         expect(d.tools.map((t) => [t.name, t.description])).toEqual([["cli_shadowy", "Shows PATH shadowing."]]);
         expect(await d.handlers.cli_shadowy({})).toBe("ok node");
+    });
+});
+
+describe("go and usage-header detection", () => {
+    it("finds a Go command whose main file is not named main.go", () => {
+        const dir = mkdtempSync(join(tmpdir(), "rm-go-"));
+        writeFileSync(join(dir, "go.mod"), "module example.com/tool\n");
+        mkdirSync(join(dir, "cmd", "tool"), { recursive: true });
+        writeFileSync(join(dir, "cmd", "tool", "tool.go"), "package main\n\nfunc main() {}\n");
+        mkdirSync(join(dir, "cmd", "lib"), { recursive: true });
+        writeFileSync(join(dir, "cmd", "lib", "lib.go"), "package lib\n");
+        expect(findDeclaredClis(dir).map((c) => c.bin)).toEqual(["tool"]);
+    });
+    it("reads positionals from the line under a bare Usage: header, not the header itself", () => {
+        const p = parseHelpText("Usage:\n    age [--armor] [-o OUTPUT] [INPUT]\n\nOptions:\n  --armor  Encode as PEM\n");
+        expect(p.positionals.map((x) => x.name)).toEqual(["input"]);
     });
 });

@@ -69,6 +69,15 @@ export function tomlTableKeys(text: string, table: string): string[] {
   return [...new Set(keys)];
 }
 
+/** A Go main package: any non-test .go file declaring `package main` (the entry is often named after the command, not main.go). */
+function isGoMain(dir: string): boolean {
+  try {
+    return readdirSync(dir).some((f) => f.endsWith(".go") && !f.endsWith("_test.go") && /^package main\b/m.test(readFileSync(join(dir, f), "utf8").slice(0, 4096)));
+  } catch {
+    return false;
+  }
+}
+
 export function findDeclaredClis(root: string): DeclaredCli[] {
   const out: DeclaredCli[] = [];
   for (const file of manifests(root)) {
@@ -103,8 +112,8 @@ export function findDeclaredClis(root: string): DeclaredCli[] {
     } else if (name === "go.mod") {
       const mod = /^module\s+(\S+)/m.exec(text)?.[1];
       const cmdDir = join(dir, "cmd");
-      const cmds = existsSync(cmdDir) ? readdirSync(cmdDir).filter((c) => existsSync(join(cmdDir, c, "main.go"))) : [];
-      if (!cmds.length && mod && existsSync(join(dir, "main.go"))) cmds.push(basename(mod));
+      const cmds = existsSync(cmdDir) ? readdirSync(cmdDir).filter((c) => isGoMain(join(cmdDir, c))) : [];
+      if (!cmds.length && mod && isGoMain(dir)) cmds.push(basename(mod));
       for (const bin of cmds) out.push({ bin, ecosystem: "go", dir, manifest: file, install: ["go", "install", `./${relative(root, existsSync(join(cmdDir, bin)) ? join(cmdDir, bin) : dir) || "."}`] });
     }
   }

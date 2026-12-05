@@ -203,7 +203,7 @@ function parseDefaultFromText(text: string): string | undefined {
 const FLAG_LINE_RE =
   /^\s*(?:(-[A-Za-z])(?:\s*,\s*|\s+))?(--(?:\[no-\])?\w[\w-]*)(?:\s+(-[A-Za-z])(?=\s))?(?:[=\s]\s*(<[^>]+>|\[[^\]]+\]|[A-Z][A-Z0-9_]*(?:\.\.\.)?|(?:string|strings|int|uint|float|number|duration|file|path|list|text|integer|boolean|bool|choice)))?(?:\s+|$)(.*)$/;
 
-const USAGE_POSITIONAL_RE = /<?([\w.-]+)>?|\[([\w.-]+)\]/g;
+const USAGE_POSITIONAL_RE = /<([\w.-]+)>|\[([\w.-]+)\]/g;
 
 /** Rich/typer help draws boxes: turn `╭─ Options ─╮` into `Options:` and drop the `│` borders. */
 export function unbox(help: string): string {
@@ -341,7 +341,8 @@ export function parseHelpText(help: string): ParsedHelp {
   }
 
   if (positionals.length === 0) {
-    const usageLine = lines.find((l) => /^usage:/i.test(l.trim()));
+    const at = lines.findIndex((l) => /^usage:/i.test(l.trim()));
+    const usageLine = at < 0 ? undefined : lines[at].trim().replace(/^usage:\s*/i, "") || lines.slice(at + 1).find((l) => l.trim())?.trim();
     if (usageLine) {
       USAGE_POSITIONAL_RE.lastIndex = 0;
       let m: RegExpExecArray | null;

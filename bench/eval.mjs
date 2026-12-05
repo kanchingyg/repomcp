@@ -1,13 +1,13 @@
 // Sandbox-only eval: runs inspect --install, tools and one smoke call over a corpus of repos, prints a score table.
-// BIN=path/to/cli.js (default dist/cli.js)  CORPUS=dir holding the cloned repos  node bench/eval.mjs [name...]
+// BIN=path/to/cli.js (default dist/cli.js)  CORPUS=dir[:dir...] holding the cloned repos  node bench/eval.mjs [name...]
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 
 const BIN = resolve(process.env.BIN ?? "dist/cli.js");
-const CORPUS = process.env.CORPUS ?? "/tmp/corpus";
+const CORPUS = (process.env.CORPUS ?? "/tmp/corpus").split(delimiter);
 const NOT_A_FIT = new Set(["api-kit", "sql-hotroll", "roles"]);
-const NAMES = "aws-bleed iam-tap flaredump portgraph pgcow otel-pocket pg-lock-xray worktree-boot agent-cassette mcp-crush dbwatch env-phantom wrangler-doctor wsl-shadow exports-shadow api-kit sql-hotroll roles".split(" ");
+const NAMES = "aws-bleed iam-tap flaredump portgraph pgcow otel-pocket pg-lock-xray worktree-boot agent-cassette mcp-crush dbwatch env-phantom wrangler-doctor wsl-shadow exports-shadow api-kit sql-hotroll roles fxapy swagger-petstore age black".split(" ");
 const ANSI = /\x1b\[[0-9;]*[A-Za-z]/;
 
 const run = (args, timeout = 120_000) => {
@@ -19,8 +19,8 @@ const run = (args, timeout = 120_000) => {
 const only = process.argv.slice(2);
 const rows = [];
 for (const name of only.length ? only : NAMES) {
-  const dir = join(CORPUS, name);
-  if (!existsSync(dir)) continue;
+  const dir = CORPUS.map((c) => join(c, name)).find(existsSync);
+  if (!dir) continue;
   const ins = run(["inspect", dir, "--install", "--json"]);
   let v = {};
   try { v = JSON.parse(ins.out); } catch { /* not json: exit 1 */ }
