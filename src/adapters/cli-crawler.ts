@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { budgetExpired, noteCut } from "../budget.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
@@ -144,6 +145,7 @@ function runHelpSync(
     [...baseArgv, "help"],
   ];
   for (const argv of variants) {
+    if (baseArgv.length > 0 && budgetExpired()) return null;
     const result = spawnSyncSafe(binary, argv, timeoutMs);
     if (result === null) continue;
     const text = stripAnsi(mergeOutput(result.stdout, result.stderr));
@@ -580,9 +582,11 @@ export function runBinaryAsync(
   binary: string,
   args: string[],
   timeoutMs: number,
+  cwd?: string,
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
+      cwd,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
@@ -654,6 +658,10 @@ function crawlNodes(
     const key = path.join("\0");
     if (visited.has(key)) continue;
     visited.add(key);
+    if (nodes.length > 0 && budgetExpired()) {
+      noteCut(`${nodes.length} commands read, ${queue.length + 1} left uncrawled`);
+      break;
+    }
 
     const help = runHelpSync(binary, path, timeoutMs);
     if (!help) continue;

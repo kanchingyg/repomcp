@@ -1,3 +1,4 @@
+import { parseInspectBudget } from "../budget.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -30,6 +31,7 @@ export const USAGE = `repomcp: turn any repo's API, spec or CLI into tools for a
 <target>   path | github:owner/repo | owner/repo | https URL of an OpenAPI spec
 Output     terse text by default; --json = full JSON; --raw = untouched upstream body (call)
 Choose     --surface openapi|cli|routes  --spec <file>  --path <subdir>  --base-url <url>
+Inspect    --inspect-budget <ms> (or REPOMCP_INSPECT_BUDGET_MS): stop probing after this long, default 10000, 0 = no limit
 Context    --budget <tokens> (or REPOMCP_BUDGET): shrink tools/list + instructions to fit, e.g. --budget 8000
 Safety     writes are off unless --allow-write; --dry-run; --refresh re-fetches a remote target
            --install runs the repo's own build code (uv/npm/cargo/go): only on repos you trust
@@ -57,6 +59,7 @@ function serveOptions(p: ParsedArgs): ServeOptions {
     allowPrivate: flagBool(p, "--allow-private"),
     trustSpecServers: flagBool(p, "--trust-spec-servers"),
     budget: parseBudget(flagStr(p, "--budget") ?? process.env.REPOMCP_BUDGET),
+    inspectBudgetMs: parseInspectBudget(flagStr(p, "--inspect-budget")),
     include: flagList(p, "--include"),
     exclude: flagList(p, "--exclude"),
   };

@@ -8,7 +8,7 @@ import type { Surface } from "./types.js";
 export type DeclaredCli = {
   /** Command name users type. */
   bin: string;
-  ecosystem: "python" | "node" | "rust" | "go" | "c";
+  ecosystem: "python" | "node" | "rust" | "go" | "c" | "script";
   /** Package directory that declares it. */
   dir: string;
   manifest: string;
@@ -396,16 +396,32 @@ export function trustedBinary(bin: string, root: string): string | undefined {
   return undefined;
 }
 
+const INSTALL_TIMEOUT_MS = () => Number(process.env.REPOMCP_INSTALL_TIMEOUT_MS) || 600_000;
+
 /** Install a declared CLI so it can be crawled. Only runs when the caller asks (--install). This executes the repo's own build code. */
 export function installCli(cli: DeclaredCli, root: string): { ok: boolean; output: string } {
   let output = "";
   const steps: [string[], string][] = [...(cli.prepare ?? []).map((c): [string[], string] => [c, cli.dir]), [cli.install, cli.ecosystem === "c" ? cli.dir : root]];
-  for (const [[cmd, ...args], cwd] of steps) {
-    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", shell: false, timeout: 300_000, killSignal: "SIGKILL", env: installEnv() });
+  for (const [[cmd, ...args0], dir] of steps) {
+    // npx run inside a package dir obeys that package's devEngines (a node or pnpm version this box lacks); run from a neutral dir and point pnpm at the package.
+    const pnpm = cmd === "npx" && args0.includes("pnpm");
+    const args = pnpm && !args0.includes("--dir") ? [...args0.slice(0, args0.indexOf("pnpm") + 1), "--dir", dir, ...args0.slice(args0.indexOf("pnpm") + 1)] : args0;
+    const ms = INSTALL_TIMEOUT_MS();
+    const r = spawnSync(cmd, args, { cwd: pnpm ? tmpdir() : dir, encoding: "utf8", shell: false, timeout: ms, killSignal: "SIGKILL", env: installEnv() });
     output = `${r.stdout ?? ""}${r.stderr ?? ""}`.slice(-5000);
+    if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return { ok: false, output: `${output}\ntimed out after ${Math.round(ms / 1000)}s running ${[cmd, ...args].join(" ").slice(0, 120)}; the build keeps its progress, so rerun --install to continue (REPOMCP_INSTALL_TIMEOUT_MS raises the limit)` };
+    if (r.error) return { ok: false, output: `${output}\n${(r.error as NodeJS.ErrnoException).code === "ENOENT" ? `${cmd} is not installed (needed to build this: ${[cmd, ...args].join(" ").slice(0, 120)})` : r.error.message}` };
     if (r.status !== 0) return { ok: false, output };
   }
   return { ok: true, output };
+}
+
+/** The reason an install failed, in one line: a missing tool or version, a timeout, or the last real error line; never npm's "see the log" pointer. */
+export function installCause(output: string): string {
+  const lines = output.split("\n").map((l) => l.replace(/^(?:(?:npm|pnpm)\s+)?(?:error|ERR!|ERR_PNPM_\w+)\b:?\s*/i, "").trim()).filter((l) => l && !/complete log of this run|^code \w+$|^$/i.test(l));
+  const hard = [...lines].reverse().find((l) => /timed out after|is not installed \(needed/.test(l));
+  const cause = hard ?? lines.find((l) => /(not found|requires|is required|missing|cannot find|could not find|no such|unknown option|install it|does not match|unsupported|incompatible|ENOENT|EBADDEVENGINES|EBADENGINE)/i.test(l));
+  return (cause ?? [...lines].reverse().find((l) => /\b(error|failed)\b/i.test(l)) ?? lines[lines.length - 1] ?? "no output (the command exited without saying why)").slice(0, 300);
 }
 
 /** The one-line description a package manifest gives (package.json, pyproject.toml, Cargo.toml). */
@@ -419,10 +435,10 @@ export function manifestAbout(file: string): string | undefined {
   }
 }
 
-export async function cliSurface(cli: DeclaredCli, root: string): Promise<Surface> {
+export async function cliSurface(cli: DeclaredCli, root: string, binPath?: string): Promise<Surface> {
   const source = relative(root, cli.manifest);
   const label = `${cli.bin} (${cli.ecosystem} CLI)`;
-  const bin = trustedBinary(cli.bin, root);
+  const bin = binPath ?? trustedBinary(cli.bin, root);
   if (!bin) {
     return {
       kind: "cli",

@@ -4,7 +4,7 @@ import type { ToolHandler } from "../adapters/types.js";
 import { buildRequest, operationToolName, type OpenApiOperation } from "./openapi.js";
 import type { Surface } from "./types.js";
 
-const NOISE_FILE = /(^|\/)(\.?tmp|\.wrangler|tests?|__tests__|e2e|fixtures?|examples?|scripts?|mocks?)\//i;
+const NOISE_FILE = /(^|\/)(\.?tmp|\.wrangler|tests?|__tests__|e2e|fixtures?|examples?|scripts?|mocks?|benchmarks?|bench|perf|playgrounds?|demos?|samples?)\//i;
 
 export type StaticRoute = FoundRoute;
 

@@ -131,89 +131,71 @@
   "name": "mcp-time",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    2,
    5
   ],
   "path": "src/time",
-  "smoke": {
-   "tool": "get_current_time",
-   "args": {
-    "timezone": "UTC"
-   },
-   "expect": "UTC"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "mcp-memory",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    5,
    12
   ],
   "path": "src/memory",
-  "smoke": {
-   "tool": "read_graph",
-   "args": {},
-   "expect": "entities"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "mcp-seqthink",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    1,
    2
   ],
   "path": "src/sequentialthinking",
+  "why": "only tool records state; no read-only call",
   "smoke": null,
-  "why": "only tool records state; no read-only call"
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "mcp-fetch",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    1,
    2
   ],
   "path": "src/fetch",
-  "smoke": {
-   "tool": "fetch",
-   "args": {
-    "url": "https://example.com/"
-   },
-   "expect": "Example Domain"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "context7",
   "repo": "upstash/context7",
   "sha": "864b5aaa70c18658aa052de12e7d19ef9ba49cc4",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    1,
    4
   ],
-  "smoke": {
-   "tool": "resolve-library-id",
-   "args": {
-    "libraryName": "react",
-    "query": "hooks"
-   },
-   "expect": "react"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "httpie",
@@ -564,55 +546,46 @@
   "name": "notion-mcp",
   "repo": "makenotion/notion-mcp-server",
   "sha": "cf16e5c20bfbfb98ecec1227f210ef0ae3abebe5",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    5,
    100
   ],
   "holdout": true,
+  "why": "no smoke: every call needs a Notion token",
   "smoke": null,
-  "why": "no smoke: every call needs a Notion token"
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "mcp-everything",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    5,
    30
   ],
   "holdout": true,
   "path": "src/everything",
-  "smoke": {
-   "tool": "echo",
-   "args": {
-    "message": "hi"
-   },
-   "expect": "hi"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "mcp-git",
   "repo": "modelcontextprotocol/servers",
   "sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    20
   ],
   "holdout": true,
   "path": "src/git",
-  "smoke": {
-   "tool": "git_status",
-   "args": {
-    "repo_path": "/home/user/repomcp-r2"
-   },
-   "expect": "\\S"
-  }
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "hyperfine",
@@ -744,15 +717,16 @@
   "name": "blender-mcp",
   "repo": "ahujasid/blender-mcp",
   "sha": "69efd711b98d028424098e6deeb77f0327e2dcd6",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    60
   ],
-  "smoke": null,
   "why": "no smoke: every tool needs a running Blender",
-  "fresh": true
+  "fresh": true,
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "xz",
@@ -1063,30 +1037,32 @@
  {
   "name": "dsh-ig5",
   "repo": "Minglink/dsh-infinite-gen-5",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    100
   ],
-  "smoke": null,
   "why": "no smoke: tools need reverse-engineering targets and host tools",
   "sha": "1c0234645828be26688234f4d988770378aa9412",
-  "fresh2": true
+  "fresh2": true,
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "trendradar",
   "repo": "sansan0/TrendRadar",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    100
   ],
-  "smoke": null,
   "why": "no smoke: tools read the project's own crawled news data",
   "sha": "02a448c20f7bb029b68781bbc66396110a6ec9b9",
-  "fresh2": true
+  "fresh2": true,
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "rust-sdk",
@@ -1358,29 +1334,31 @@
   "name": "brightdata-mcp",
   "repo": "brightdata/brightdata-mcp",
   "sha": "e0662bed7d1dff0bca407b268643b255ccd335d8",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    100
   ],
-  "smoke": null,
   "why": "no smoke: tools need a browser, an account or the network",
-  "fresh3": true
+  "fresh3": true,
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "chrome-devtools-mcp",
   "repo": "ChromeDevTools/chrome-devtools-mcp",
   "sha": "dff6128a7aca57ad2b8655285adeacd00a1b4d5f",
-  "kind": "mcp",
-  "fit": true,
+  "kind": "already-mcp",
+  "fit": false,
   "tools": [
    3,
    100
   ],
-  "smoke": null,
   "why": "no smoke: tools need a browser, an account or the network",
-  "fresh3": true
+  "fresh3": true,
+  "smoke": null,
+  "relabeled": "existing MCP server: reported with its ready-to-use command, never wrapped (owner redirect 2026-12-05)"
  },
  {
   "name": "webclaw",

@@ -21,7 +21,8 @@ export type Surface = {
 };
 
 /** What a repo is, from an MCP point of view. */
-export type RepoKind = "mcp" | "api" | "cli" | "library" | "app" | "unknown";
+/** "already-mcp": the repo (or the product) already has an MCP server; use that instead of wrapping it. */
+export type RepoKind = "already-mcp" | "mcp" | "api" | "cli" | "library" | "app" | "unknown";
 
 export type Verdict = {
   root: string;

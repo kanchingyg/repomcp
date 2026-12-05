@@ -39,7 +39,7 @@ export function inFixtureDir(rel: string): boolean {
   return segs(rel).slice(0, -1).some(isFixtureSeg);
 }
 
-export type Purpose = "tutorial" | "template" | "framework" | "app" | "cli" | "api" | "mcp" | "library";
+export type Purpose = "tui" | "tutorial" | "template" | "framework" | "app" | "cli" | "api" | "mcp" | "library";
 
 export type Facts = {
   names: Set<string>;
@@ -51,6 +51,8 @@ export type Facts = {
   /** Several packages/apps side by side. */
   monorepo: boolean;
   isApp: boolean;
+  /** The opening says "command-line" or "CLI" in so many words (not just "terminal"). */
+  cliExplicit: boolean;
   /** The repo is about a spec or a schema (named so, or almost no code next to it). */
   specRepo: boolean;
 };
@@ -60,7 +62,8 @@ const PURPOSE_WORDS: [Purpose, RegExp][] = [
   ["template", /\b(boilerplate|starter kit|starter template|project template|template)\b/i],
   ["framework", /\b(frameworks?|micro-?frameworks?|toolkit|sdks?|middleware|a library|the library|libraries|package for|client library|bindings|plugin system|engine)\b/i],
   ["app", /\b(self-?hosted|drop-in replacement|replacement for|cms|website builder|desktop app(?:lication)?|web app(?:lication)?|dashboard|saas|open[- ]source alternative|all-in-one|docker[- ]compose|platform|workspace|chat ?bot|mobile app|browser extension|menu ?bar|gui)\b/i],
-  ["cli", /\b(command[- ]line|cli\b|terminal|shell|tui\b)/i],
+  ["tui", /\b(tui\b|terminal[- ](?:ui|user interface|application|app|file manager|emulator|multiplexer|editor|browser|client)|text[- ]based user interface|interactive terminal)/i],
+  ["cli", /\b(command[- ]line|cli\b|terminal|shell)/i],
   ["api", /\b(rest(?:ful)? api|api server|http api|openapi|swagger|graphql api|backend api|endpoints?)\b/i],
   ["mcp", /\b(mcp|model context protocol)\b/i],
 ];
@@ -95,6 +98,9 @@ export function purposesOf(prose: string, names: Set<string>, len = 1400): Set<P
     if (p === "tutorial" && len > 300) {
       const hits = new Set([...head.matchAll(new RegExp(re.source, "gi"))].map((m) => m[0].toLowerCase()));
       if (hits.size >= 3 || re.test(prose.slice(0, 300))) out.add(p);
+    } else if (p === "tui") {
+      // Release notes further down mention TUIs in passing; a TUI app says so where it introduces itself.
+      if (re.test(prose.slice(0, Math.min(len, 600)))) out.add(p);
     } else if (re.test(head)) out.add(p);
   }
   if ([...names].some((n) => /^(.*)(tutorial|basics|learn|course|awesome|cheatsheet|interview|bootcamp)(s)?$/.test(n))) out.add("tutorial");
@@ -112,7 +118,7 @@ export function repoFacts(root: string, names: Set<string>, signals: { codeFiles
   const purposes = purposesOf(prose, names);
   const specNamed = [...names].some((n) => /openapi|swagger|apispec|apidescription|oai$|^specs?$|specs$|schemas?$/.test(n));
   const specRepo = specNamed || (signals.codeFiles <= 20 && !purposes.has("cli"));
-  return { names, purposes, headline: purposesOf(prose, new Set(), 300), codeFiles: signals.codeFiles, monorepo: signals.monorepo, isApp: signals.isApp, specRepo };
+  return { names, purposes, cliExplicit: /\b(command[- ]line|cli\b)/i.test(prose.slice(0, 1400)), headline: purposesOf(prose, new Set(), 300), codeFiles: signals.codeFiles, monorepo: signals.monorepo, isApp: signals.isApp, specRepo };
 }
 
 /** Name a path points at, as people type it: lowercased, no dashes. */
@@ -157,7 +163,7 @@ export function scoreSpec(s: SpecInfo, f: Facts): Candidate {
   return base();
 }
 
-export type CliInfo = { bin: string; relDir: string; ownMcp: "flag" | "stdio" | undefined; mentioned: number; hasSpec: boolean; serves?: boolean };
+export type CliInfo = { bin: string; relDir: string; ownMcp: "flag" | "stdio" | undefined; mentioned: number; hasSpec: boolean; serves?: boolean; mcpScore?: number; mcpSignals?: string[] };
 
 export function scoreCli(c: CliInfo, f: Facts): Candidate {
   const sig: string[] = [];
@@ -182,6 +188,7 @@ export function scoreCli(c: CliInfo, f: Facts): Candidate {
   else if (f.purposes.has("framework") && !f.purposes.has("cli")) { score -= 15; sig.push("README describes a framework/library"); }
   const namedCli = /(^|[-_.])cli$|^cli$|cli$/i.test(c.bin) || parts.some((p) => /^cli$/i.test(p));
   if (namedCli) { score += 10; sig.push("named as the project's CLI"); }
+  if (f.purposes.has("tui") && !f.cliExplicit && !namedCli) { score -= 50; sig.push("README describes an interactive terminal app: the command opens it, it is not a set of commands"); }
   if (f.isApp && m !== "exact") { score -= 20; sig.push("GUI app: this command is not its interface"); }
   if (f.headline.has("app") && !f.headline.has("cli") && !f.headline.has("framework") && !namedCli) { score -= 35; sig.push("README opens by describing an app/service, not a command-line tool"); }
   if (c.hasSpec) { score -= 20; sig.push("an API spec exists next to it: the CLI usually wraps it"); }
@@ -190,9 +197,70 @@ export function scoreCli(c: CliInfo, f: Facts): Candidate {
     sig.push(c.ownMcp === "flag" ? "ships its own MCP server" : "depends on an MCP SDK");
     if (f.purposes.has("mcp")) { score += 8; sig.push("README is about MCP"); }
     if (/mcp/i.test(c.bin)) { score += f.purposes.has("mcp") ? 12 : 8; sig.push("command named for MCP"); }
+    // What the package says about itself (README start snippet, name, keywords, registry file) is independent evidence that it is an MCP server.
+    if (c.mcpScore) { score += Math.min(25, Math.round(c.mcpScore / 3)); sig.push(...(c.mcpSignals ?? []).slice(0, 2)); }
     return out("mcp");
   }
   return out("cli");
+}
+
+export type McpPkgInfo = { name: string; relDir: string; score: number; signals: string[] };
+
+/** An MCP server found by what its package says about itself, with no declared command to run in the checkout. */
+export function scoreMcpPackage(m: McpPkgInfo, f: Facts): Candidate {
+  const sig = [...m.signals];
+  const parts = segs(m.relDir);
+  let score = 40 + Math.min(35, Math.round(m.score / 2));
+  const choose = parts.length ? `--surface mcp --path ${m.relDir}` : "--surface mcp";
+  if (parts.some(isFixtureSeg)) {
+    score = 10;
+    sig.push("inside a test/example/sample dir");
+  } else {
+    if (parts.some((p) => HELPER.has(p.toLowerCase()))) { score -= 25; sig.push("in a helper/tools folder"); }
+    if (f.purposes.has("mcp")) { score += 8; sig.push("README is about MCP"); }
+    if (f.headline.has("framework") && !f.headline.has("mcp")) { score -= 20; sig.push("README opens by calling it a framework/library"); }
+    if (f.isApp && !f.purposes.has("mcp")) { score -= 15; sig.push("GUI app"); }
+  }
+  return { kind: "mcp", source: m.name, score: clamp(score), signals: sig, choose };
+}
+
+export type ScriptInfo = { bin: string; rel: string; signals: string[]; mentioned: boolean; scripts: number };
+
+/** A lone script that parses its arguments. Small repos are made of exactly this; in a big project a script is a helper. */
+export function scoreScript(c: ScriptInfo, f: Facts): Candidate {
+  const sig = [...c.signals];
+  let score = 45;
+  const m = nameMatch(c.bin, f.names);
+  const parts = segs(c.rel);
+  if (m === "exact") { score += 15; sig.push("named like the project"); }
+  else if (m === "partial") { score += 8; sig.push("name resembles the project's"); }
+  if (c.mentioned) { score += 8; sig.push("the README shows it"); }
+  if (parts.length > 1) { score -= 8; sig.push("not at the repo root"); }
+  if (parts.some((p) => HELPER.has(p.toLowerCase()) || isFixtureSeg(p))) { score -= 25; sig.push("in a helper/test folder"); }
+  if (f.codeFiles <= 10) { score += 10; sig.push("small repo: the script is the project"); }
+  else if (f.codeFiles > 40) { score -= 30; sig.push("big project: a script is a helper"); }
+  else if (f.codeFiles > 15) { score -= 15; }
+  if (c.scripts > 3) { score -= 8; sig.push(`${c.scripts} scripts: which one is the product?`); }
+  if (f.purposes.has("tutorial")) { score -= 25; sig.push("README reads as a tutorial/course/template"); }
+  if (f.purposes.has("framework") && !f.purposes.has("cli")) { score -= 15; sig.push("README describes a framework/library"); }
+  if (f.isApp) { score -= 20; sig.push("GUI app"); }
+  return { kind: "cli", source: parts.join("/") || c.bin, score: clamp(score), signals: sig, choose: "--surface cli" };
+}
+
+export type TasksInfo = { runner: string; rel: string; count: number; mentioned: boolean };
+
+/** Makefile / justfile / package.json scripts used as a tool box: only worth serving when the repo is small or says so. */
+export function scoreTasks(t: TasksInfo, f: Facts): Candidate {
+  const sig = [`${t.count} ${t.runner} tasks in ${t.rel}`];
+  let score = t.count >= 2 ? 50 : 42;
+  if (t.mentioned) { score += 5; sig.push("the README shows how to run them"); }
+  if (f.codeFiles <= 10) { score += 5; sig.push("small repo"); }
+  else if (f.codeFiles > 30) { score -= 25; sig.push("big project: these are developer chores"); }
+  else if (f.codeFiles > 12) { score -= 10; }
+  if (f.purposes.has("tutorial")) { score -= 30; sig.push("README reads as a tutorial/course/template"); }
+  if (f.purposes.has("framework") || f.purposes.has("app")) { score -= 15; sig.push("README describes a framework/app"); }
+  if (f.isApp) { score -= 20; sig.push("GUI app"); }
+  return { kind: "cli", source: `${t.runner} tasks`, score: clamp(score), signals: sig, choose: "--surface cli" };
 }
 
 export type RouteInfo = { count: number; files: number; hasSpec: boolean };
@@ -202,7 +270,8 @@ export function scoreRoutes(r: RouteInfo, f: Facts): Candidate {
   let score = 45;
   if (r.count >= 10) score += 10;
   else if (r.count >= 3) score += 5;
-  else { score -= 15; sig.push("very few routes"); }
+  else if (f.codeFiles > 10) { score -= 15; sig.push("very few routes"); }
+  else { score += 5; sig.push("small repo: its few routes are the project"); }
   if (r.files >= 2) score += 3;
   if (f.purposes.has("api")) { score += 20; sig.push("README describes an API"); }
   if (f.purposes.has("tutorial")) { score -= 35; sig.push("README reads as a tutorial/course/template"); }

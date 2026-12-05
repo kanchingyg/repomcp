@@ -21,7 +21,7 @@ for (const e of corpus) {
   const label = e.fit ? "fit" : "no";
   const wantKind = { api: ["openapi", "routes"], cli: ["cli"], mcp: ["mcp"] }[e.kind] ?? [];
   const top3 = (v.candidates ?? []).slice(0, 3);
-  const ok = got === "ambiguous" ? e.fit && top3.some((c) => wantKind.includes(c.kind) && (!e.surface || new RegExp(e.surface).test(`${c.source} ${c.choose}`))) : (got === "fit") === e.fit && (!e.fit || v.kind === e.kind);
+  const ok = got === "ambiguous" ? e.fit && top3.some((c) => wantKind.includes(c.kind) && (!e.surface || new RegExp(e.surface).test(`${c.source} ${c.choose}`))) : (got === "fit") === e.fit && (!e.fit ? e.kind !== "already-mcp" || v.kind === e.kind : v.kind === e.kind);
   if (got === "ambiguous") { amb++; if (ok) ambOk++; }
   if (!ok) bad++;
   const c = (v.candidates ?? []).slice(0, 3).map((c) => `${c.kind}:${c.source.slice(0, 28)}=${c.score}`).join(" | ");

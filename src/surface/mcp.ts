@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cacheGet, cachePut, dirFingerprint } from "../cache.js";
-import { childEnv, runEnv } from "../adapters/cli-crawler.js";
+import { childEnv, installEnv, runEnv } from "../adapters/cli-crawler.js";
 import type { RepomcpTool } from "../types.js";
 import type { ToolHandler } from "../adapters/types.js";
 import type { Surface } from "./types.js";
@@ -144,12 +144,17 @@ function mcpClient(bin: string, argv: string[], env: () => NodeJS.ProcessEnv) {
   };
 }
 
+/** A way to start a server that is not a binary of the checkout: the published package through npx/uvx, with the environment variables its README sets. */
+export type McpLaunch = { cmd: string; args: string[]; env: Record<string, string> };
+
 /** Serve a repo's own MCP server as-is: its tools, schemas and read/write hints, run through the binary the operator installed. */
-export async function mcpSurface(bin: string, name: string, source: string, flags: { allowWrite?: boolean; dryRun?: boolean }, preferred: McpMode = "flag", srcDir?: string): Promise<Surface | undefined> {
+export async function mcpSurface(bin: string, name: string, source: string, flags: { allowWrite?: boolean; dryRun?: boolean }, preferred: McpMode = "flag", srcDir?: string, launch?: McpLaunch, envHints: Record<string, string> = {}): Promise<Surface | undefined> {
   let replies: Map<number, Reply> | undefined;
-  let mode: McpMode = preferred;
+  let mode: McpMode = launch ? "stdio" : preferred;
+  const prefix = launch?.args ?? [];
+  const placeholders = { ...envHints, ...(launch?.env ?? {}) };
   // Starting a Python or Node server just to list its tools costs seconds: the list is a function of the source tree and the installed binary.
-  const cacheKey = srcDir ? `v1-${dirFingerprint(srcDir, [bin])}-${preferred}.json` : undefined;
+  const cacheKey = srcDir ? `v2-${dirFingerprint(srcDir, [bin])}-${preferred}-${launch ? [bin, ...prefix].join(" ").replace(/[^\w@.=-]+/g, "_") : ""}.json` : undefined;
   const hit = cacheKey ? cacheGet("mcp-tools", cacheKey) : undefined;
   if (hit) {
     try {
@@ -163,10 +168,14 @@ export async function mcpSurface(bin: string, name: string, source: string, flag
     }
   }
   // A registry manifest says "MCP server" but not how to start it: try the preferred way, then the other.
-  for (const m of replies ? [] : ([preferred, preferred === "flag" ? "stdio" : "flag"] as McpMode[])) {
+  // A server that refuses to start without its credentials (README: "env": {"API_TOKEN": ...}) is asked again with placeholders, which is enough to list its tools.
+  const timeout = launch ? 60_000 : 8000;
+  const withEnv = (extra: Record<string, string>) => ({ ...(launch ? installEnv() : childEnv()), ...extra });
+  const attempts = ((launch ? ["stdio"] : [preferred, preferred === "flag" ? "stdio" : "flag"]) as McpMode[]).flatMap((m) => [{ m, env: {} as Record<string, string> }, ...(Object.keys(placeholders).length ? [{ m, env: placeholders }] : [])]);
+  for (const { m, env } of replies ? [] : attempts) {
     try {
       // List with --allow-write so state-changing tools show up too; repomcp hides them unless the operator allows them.
-      const r = await mcpSession(bin, m === "flag" ? ["--mcp", "--allow-write", "--dry-run"] : [], [{ id: 1, method: "tools/list" }], childEnv(), 8000);
+      const r = await mcpSession(bin, m === "flag" ? ["--mcp", "--allow-write", "--dry-run"] : prefix, [{ id: 1, method: "tools/list" }], withEnv(env), timeout);
       if ((r.get(1)?.result?.tools as unknown[] | undefined)?.length) {
         replies = r;
         mode = m;
@@ -187,8 +196,9 @@ export async function mcpSurface(bin: string, name: string, source: string, flag
     mutates: t.annotations?.readOnlyHint !== true,
     annotations: t.annotations,
   }));
-  const argv = mode === "flag" ? ["--mcp", ...(flags.allowWrite ? ["--allow-write"] : []), ...(flags.dryRun ? ["--dry-run"] : [])] : [];
-  const client = mcpClient(bin, argv, runEnv);
+  const argv = mode === "flag" ? ["--mcp", ...(flags.allowWrite ? ["--allow-write"] : []), ...(flags.dryRun ? ["--dry-run"] : [])] : prefix;
+  // Placeholders only fill what the operator has not set: real credentials win.
+  const client = mcpClient(bin, argv, () => ({ ...placeholders, ...runEnv() }));
   const handlers: Record<string, ToolHandler> = {};
   for (const t of tools) {
     handlers[t.name] = async (args) => {

@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { cliSurface, findDeclaredClis, installCli, isToolDirBinary, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
-import { declaresMcp, mcpSurface, type McpMode } from "./mcp.js";
+import { cliSurface, findDeclaredClis, installCause, installCli, isToolDirBinary, projectNames, readmeText, trustedBinary, type DeclaredCli } from "./cli.js";
+import { declaresMcp, mcpSurface, type McpLaunch, type McpMode } from "./mcp.js";
+import { claudeAddLine, clientSnippet, findMcpPackages, launchOf, readmePointers, type McpPackage } from "./mcp-detect.js";
+import { findScripts, findTasks, scriptCli, scriptShim, tasksSurface, type ScriptFile, type TaskFile } from "./scripts.js";
+import { budgetHint, outsideBudget, startInspectBudget } from "../budget.js";
 import { loadSpecs, openApiSurface, type OpenApiDoc } from "./openapi.js";
 import { refineSurface } from "./essence.js";
 import { findStaticRoutes, routesSurface, type StaticRoute } from "./routes.js";
-import { FIT_MIN, decide, isLegitSpecLocation, repoFacts, scoreCli, scoreRoutes, scoreSpec, type Candidate, type Facts } from "./rank.js";
+import { FIT_MIN, decide, isLegitSpecLocation, repoFacts, scoreCli, scoreMcpPackage, scoreRoutes, scoreScript, scoreSpec, scoreTasks, type Candidate, type Facts } from "./rank.js";
 import type { RepoKind, Surface, SurfaceKind, Verdict } from "./types.js";
 
 export type DetectOptions = {
@@ -20,6 +23,8 @@ export type DetectOptions = {
   allowWrite?: boolean;
   dryRun?: boolean;
   fetchImpl?: typeof fetch;
+  /** Wall-clock limit for probing the repo, in ms (0 = none). Default 10000, or REPOMCP_INSPECT_BUDGET_MS. Work stops there and the result says it is partial. */
+  inspectBudgetMs?: number;
 };
 
 const UI_EXT = /\.(tsx|jsx|vue|svelte|astro)$/i;
@@ -86,7 +91,7 @@ function scanSignals(root: string): Signals {
   return { uiFiles, uiDeps, libEntry, uiTop, codeFiles, monorepo };
 }
 
-type Entry = { cand: Candidate; spec?: OpenApiDoc; cli?: DeclaredCli; mcp?: McpMode; routes?: StaticRoute[] };
+type Entry = { cand: Candidate; spec?: OpenApiDoc; cli?: DeclaredCli; mcp?: McpMode; routes?: StaticRoute[]; pkg?: McpPackage; script?: ScriptFile; tasks?: TaskFile };
 
 const MAX_SKIPPED = 8;
 const kindOfCandidate = (k: SurfaceKind): RepoKind => (k === "mcp" ? "mcp" : k === "cli" ? "cli" : k === "library" ? "library" : "api");
@@ -99,6 +104,7 @@ const kindOfCandidate = (k: SurfaceKind): RepoKind => (k === "mcp" ? "mcp" : k =
  * GUI apps, libraries and tutorials without a strong surface are not a fit.
  */
 export async function detectRepo(root: string, opts: DetectOptions = {}): Promise<Verdict> {
+  startInspectBudget(opts.inspectBudgetMs);
   const skipped: Verdict["skipped"] = [];
   const hints: string[] = [];
   const signals = scanSignals(root);
@@ -128,14 +134,22 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   // Declared CLIs, and the ones that ship an MCP server of their own.
   const readme = readmeText(root);
   const declared = findDeclaredClis(root);
+  const mcpPkgs = findMcpPackages(root);
+  const pkgOf = (cli: DeclaredCli) => mcpPkgs.find((p) => p.dir === cli.dir && p.ecosystem === (cli.ecosystem === "node" ? "node" : cli.ecosystem === "python" ? "python" : ""));
   const scoreClis = (f: Facts) => {
-    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].cli) entries.splice(i, 1);
+    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].cli || entries[i].pkg) entries.splice(i, 1);
     for (const cli of declared) {
-      const mcp = declaresMcp(cli.dir, cli.bin);
+      const pkg = pkgOf(cli);
+      const mcp = declaresMcp(cli.dir, cli.bin) ?? (pkg ? "stdio" : undefined);
       const esc = cli.bin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const mentioned = (readme.match(new RegExp(`(?<![\\w-./])${esc}(?![\\w-])`, "g")) ?? []).length;
-      const cand = scoreCli({ bin: cli.bin, relDir: relative(root, cli.dir), ownMcp: mcp, mentioned, hasSpec: strongSpec }, f);
-      entries.push({ cand, cli, mcp });
+      const cand = scoreCli({ bin: cli.bin, relDir: relative(root, cli.dir), ownMcp: mcp, mentioned, hasSpec: strongSpec, mcpScore: declaresMcp(cli.dir, cli.bin) ? undefined : pkg?.score, mcpSignals: pkg?.signals }, f);
+      entries.push({ cand, cli, mcp, pkg });
+    }
+    // MCP servers no declared command covers (a scoped bin name, a package that is only started through npx/uvx): their own candidates.
+    for (const pkg of mcpPkgs) {
+      if (declared.some((c) => pkgOf(c) === pkg)) continue;
+      entries.push({ cand: scoreMcpPackage({ name: pkg.name, relDir: relative(root, pkg.dir), score: pkg.score, signals: pkg.signals }, f), pkg, mcp: "stdio" });
     }
   };
   scoreClis(f0);
@@ -150,6 +164,22 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     if (wasApp !== isApp) scoreClis(facts());
     if (routes.length) entries.push({ cand: scoreRoutes({ count: routes.length, files: new Set(routes.map((r) => r.file)).size, hasSpec: strongSpec }, facts()), routes });
   }
+
+  // The smallest repos: a lone script that parses arguments, a Makefile/justfile/package.json scripts used as a tool box.
+  const { found: scripts, unsafe: unsafeScripts } = findScripts(root);
+  const readmeAll = readmeText(root);
+  const mentions = (w: string) => w.length > 2 && readmeAll.includes(w);
+  const addSmall = () => {
+    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].script || entries[i].tasks) entries.splice(i, 1);
+    const f = facts();
+    for (const sc of scripts) entries.push({ cand: scoreScript({ bin: sc.bin, rel: sc.rel, signals: sc.signals, mentioned: mentions(sc.rel) || mentions(sc.bin), scripts: scripts.length }, f), script: sc });
+    for (const tf of findTasks(root, declared.length > 0)) entries.push({ cand: scoreTasks({ runner: tf.runner, rel: tf.rel, count: tf.tasks.length, mentioned: tf.tasks.some((t) => mentions(`${tf.runner === "npm" ? "npm run" : tf.runner} ${t.name}`)) }, f), tasks: tf });
+  };
+  addSmall();
+  const unsafeHint = unsafeScripts.length && !scripts.length ? (`Scripts found but not served, because nothing says they handle --help safely (asking for help could run them): ${unsafeScripts.slice(0, 3).join(", ")}. Give one an argparse/click/getopts help, or wrap it in a Makefile target.`) : undefined;
+
+  // An MCP server is not wrapped: say so and show how to use it as it is.
+  let existing: Entry | undefined;
 
   // Pick, build, and let what happened count as evidence: a command that was found but served nothing, or an "MCP server" that never answered, loses points and the next candidate gets its turn.
   let chosen: Entry | undefined;
@@ -175,6 +205,11 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
       else if (d.state === "ambiguous") ambiguous = d.shortlist;
     }
     if (!chosen) break;
+    if (!opts.surface && chosen.cand.kind === "mcp") {
+      existing = chosen;
+      chosen = undefined;
+      break;
+    }
     surfaces.length = 0;
     const built = reuse.get(chosen) ?? (await buildSurface(chosen, root, opts, hints, opts.surface === "cli"));
     reuse.set(chosen, built);
@@ -193,7 +228,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   ranked = byScore();
 
   for (const e of ranked) {
-    if (e === chosen || (e.spec && skipped.some((k) => k.source === rel(e.spec!)))) continue;
+    if (e === chosen || e === existing || (e.spec && skipped.some((k) => k.source === rel(e.spec!)))) continue;
     if (skipped.length >= MAX_SKIPPED) break;
     const top = chosen?.cand;
     skipped.push({
@@ -206,7 +241,26 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   let kind: RepoKind;
   let fit: boolean;
   let reason: string;
-  if (primary?.kind === "mcp") {
+  const pointers = !primary && !ambiguous && !existing ? readmePointers(root, mcpPkgs) : [];
+  if (existing) {
+    kind = "already-mcp";
+    fit = false;
+    const pkg = existing.pkg;
+    reason = `This repo already is an MCP server (${existing.cand.signals.slice(0, 3).join("; ")}). Use it as it is; repomcp does not wrap an MCP server.`;
+    if (pkg) {
+      hints.push(`Use it directly: ${clientSnippet(pkg)}`);
+      hints.push(`Claude Code: ${claudeAddLine(pkg)}${pkg.published ? "" : "  (the package looks unpublished: build this checkout and point the command at it)"}`);
+    } else if (existing.cli) {
+      const run = existing.mcp === "flag" ? `${existing.cli.bin} --mcp` : existing.cli.bin;
+      hints.push(`Install it (${existing.cli.install.join(" ")}), then point your client at the command: ${run}`);
+    }
+    hints.push(`To serve it through repomcp anyway (for --budget or a remote URL): repomcp serve ${root} --surface mcp --install`);
+  } else if (!primary && !ambiguous && pointers.length) {
+    kind = "already-mcp";
+    fit = false;
+    reason = `The README points to an MCP server that already exists: ${pointers[0].how}. Use that instead of wrapping this repo.`;
+    for (const x of pointers) hints.push(`Use it directly: ${x.add}`);
+  } else if (primary?.kind === "mcp") {
     kind = "mcp";
     fit = true;
     reason = `Ships its own MCP server (${primary.tools.length} tools); served as is.`;
@@ -217,14 +271,14 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   } else if (primary?.kind === "cli") {
     kind = "cli";
     fit = true;
-    reason = `Command-line tool with ${primary.tools.length} commands.`;
+    reason = chosen?.tasks ? `Task runner: ${primary.tools.length} ${chosen.tasks.runner} tasks become tools.` : chosen?.script ? `Single script (${chosen.script.rel}) with ${primary.tools.length} commands.` : `Command-line tool with ${primary.tools.length} commands.`;
   } else if (ambiguous) {
     kind = kindOfCandidate(ambiguous[0].kind);
     fit = false;
     reason = `Ambiguous: ${ambiguous.length} surfaces fit about equally (${ambiguous.map((c) => `${c.kind} ${c.source} ${c.score}`).join(", ")}). Pick one.`;
   } else if (surfaces[0]) {
     // The surface was chosen but serves nothing: say why, never claim a fit with 0 tools.
-    kind = surfaces[0].kind === "mcp" ? "mcp" : surfaces[0].kind === "cli" ? "cli" : "api";
+    kind = chosen?.cand.kind === "mcp" || surfaces[0].kind === "mcp" ? "mcp" : surfaces[0].kind === "cli" ? "cli" : "api";
     fit = false;
     reason = `${surfaces[0].label} was found but serves nothing yet: ${hints.find((h) => h.startsWith("Install of")) ?? surfaces[0].notes[0] ?? "see the hints"}`;
     hints.push(...surfaces[0].notes);
@@ -241,7 +295,7 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
     fit = false;
     reason = "No machine interface found (no OpenAPI spec, no declared CLI, no HTTP routes).";
   }
-  if (!chosen && !ambiguous) {
+  if (!chosen && !ambiguous && !existing) {
     for (const e of ranked.filter((x) => x.cand.score >= 25).slice(0, 2)) {
       hints.push(`Weak candidate, not served: ${e.cand.kind} ${e.cand.source} (score ${e.cand.score}${e.cand.signals.length ? `: ${e.cand.signals.slice(0, 2).join("; ")}` : ""}). Force it with ${e.cand.choose}.`);
     }
@@ -249,24 +303,38 @@ export async function detectRepo(root: string, opts: DetectOptions = {}): Promis
   if (kind === "api" && primary?.kind === "routes") hints.push("Add an OpenAPI spec (openapi.json/yaml) to get exact parameters.");
   if (ambiguous) for (const c of ambiguous) hints.push(`${c.kind} ${c.source} (score ${c.score}${c.signals.length ? `: ${c.signals.slice(0, 2).join("; ")}` : ""}): add ${c.choose}`);
 
+  if (unsafeHint && !fit && kind !== "already-mcp") hints.push(unsafeHint);
+  const cut = budgetHint();
+  if (cut) hints.push(cut);
+  if (!fit && !ambiguous) hints.unshift(`Not served: ${reason}`);
   return { root, kind, fit, reason, surfaces, primary, skipped, hints, candidates: ranked.slice(0, 5).map((e) => e.cand), ambiguous: Boolean(ambiguous), ...(ambiguous ? { shortlist: ambiguous } : {}) };
 }
 
 async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: string[], asCli: boolean): Promise<{ surface: Surface; ranBin: boolean }> {
   if (e.spec) return { surface: openApiSurface(e.spec, root, { baseUrl: opts.baseUrl, specUrl: opts.specUrl, fetchImpl: opts.fetchImpl }), ranBin: false };
   if (e.routes) return { surface: routesSurface(e.routes, { baseUrl: opts.baseUrl, fetchImpl: opts.fetchImpl }), ranBin: false };
-  const cli = e.cli!;
+  if (e.tasks) return { surface: tasksSurface(e.tasks, root), ranBin: false };
+  if (e.script) {
+    const sc = e.script;
+    const cli = scriptCli(sc, root);
+    // Asking a script for --help runs the repo's own code, so it waits for --install like every other build step.
+    if (!opts.install) {
+      return { surface: { kind: "cli", source: sc.rel, label: `${sc.bin} (script)`, confidence: "medium", executable: false, tools: [], handlers: {}, notes: [`${sc.rel} looks like a command-line script (${sc.signals.join("; ")}). Rerun with --install: repomcp then runs \`${sc.interpreter} ${sc.rel} --help\` to read its options (this executes the repo's code).`] }, ranBin: false };
+    }
+    hints.push(`--install ran ${sc.rel} with --help (it executes the repo's own code). Only use it on repos you trust.`);
+    const s = await cliSurface(cli, root, scriptShim(sc));
+    return { surface: { ...s, label: `${sc.bin} (${sc.interpreter} script)` }, ranBin: true };
+  }
+  if (!e.cli) return packageSurface(e.pkg!, root, opts, hints);
+  const cli = e.cli;
   const where = relative(root, cli.manifest);
   let bin = trustedBinary(cli.bin, root);
   let installFailed = false;
   const install = () => {
     hints.push(`--install ran the repo's own build code for ${cli.bin} (${[...(cli.prepare ?? []), cli.install].map((c) => c.join(" ")).join(" && ")}). Only use it on repos you trust.`);
-    const r = installCli(cli, root);
+    const r = outsideBudget(() => installCli(cli, root));
     if (!r.ok) {
-      const lines = r.output.split("\n").map((l) => l.trim()).filter(Boolean);
-      // The cause (a missing toolchain or tool) beats the generic "build failed" line cargo/npm print last.
-      const cause = lines.find((l) => /(not found|requires|is required|missing|cannot find|could not find|no such|unknown option|install it)/i.test(l));
-      hints.push(`Install of ${cli.bin} failed: ${(cause ?? [...lines].reverse().find((l) => /\b(error|failed)\b/i.test(l)) ?? lines[0] ?? "unknown error").slice(0, 300)}`);
+      hints.push(`Install of ${cli.bin} failed: ${installCause(r.output)}`);
       installFailed = true;
     }
     bin = trustedBinary(cli.bin, root);
@@ -284,6 +352,11 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
     return mcp ?? (await cliSurface(cli, root));
   };
   let s = await run();
+  // The checkout would not build or start, but the same package is published: run that, and say so.
+  if (opts.install && e.pkg?.published && mcpMode && !asCli && s.kind !== "mcp") {
+    const alt = await packageSurface(e.pkg, root, opts, hints, true);
+    if (alt.surface.kind === "mcp" && alt.surface.tools.length) return { surface: alt.surface, ranBin: true };
+  }
   // A leftover install of the same name (an earlier failed or partial build) serves nothing: with --install, build it again once.
   if (opts.install && !installed && bin && !s.tools.length) {
     install();
@@ -291,4 +364,28 @@ async function buildSurface(e: Entry, root: string, opts: DetectOptions, hints: 
   }
   if (!s.tools.length && !bin) s.notes.push(installFailed ? "The install failed (see the hint above), so nothing is served." : "Not installed, so nothing is served. Rerun with --install (runs the repo's build code), or install it first.");
   return { surface: s, ranBin: Boolean(bin) };
+}
+
+
+/** An MCP server known from its package, not from a command the checkout can run: start the published package (npx/uvx), only with --install. */
+async function packageSurface(pkg: McpPackage, root: string, opts: DetectOptions, hints: string[], fallback = false): Promise<{ surface: Surface; ranBin: boolean }> {
+  const source = relative(root, pkg.manifest);
+  const label = `${pkg.name} (MCP server)`;
+  const snippet = clientSnippet(pkg);
+  const base = { kind: "mcp" as const, source, label, confidence: "high" as const, handlers: {}, tools: [] };
+  const l = launchOf(pkg);
+  if (!opts.install) {
+    return { surface: { ...base, executable: false, notes: [`${pkg.name} is itself an MCP server (${pkg.signals.slice(0, 3).join("; ")}). Add it to a client as ${snippet}, or rerun with --install to have repomcp start the published package (${l.cmd} ${l.args.join(" ")}) and serve it.`] }, ranBin: false };
+  }
+  if (!pkg.published) {
+    return { surface: { ...base, executable: false, notes: [`${pkg.name} is an MCP server but its package is private or unversioned, so there is no published package to start, and no command in the checkout. Build it from source, then add it to a client.`] }, ranBin: false };
+  }
+  hints.push(`${fallback ? "The checkout's own binary did not start. " : ""}--install runs the published package ${pkg.name} through ${l.cmd} (code fetched from the registry, which may differ from this checkout). Only use it on packages you trust.`);
+  const s = await mcpSurface(l.cmd, pkg.bin ?? pkg.name, source, opts, "stdio", pkg.dir, { cmd: l.cmd, args: l.args, env: pkg.env });
+  if (s) {
+    s.notes.push(`Started from the published package (${l.cmd} ${l.args.join(" ")}), not from this checkout.`);
+    return { surface: s, ranBin: true };
+  }
+  const withEnv = Object.keys(pkg.env).length ? ` It may need ${Object.keys(pkg.env).join(", ")} in the environment to start.` : "";
+  return { surface: { ...base, executable: false, notes: [`${l.cmd} ${l.args.join(" ")} did not list any tools (no registry access, or it needs credentials/a browser to start).${withEnv} Add it to a client as ${snippet}.`] }, ranBin: true };
 }

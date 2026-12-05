@@ -114,7 +114,7 @@ async function runOne(bin, e, mock) {
   const surfKinds = { api: ["openapi", "routes"], cli: ["cli"], mcp: ["mcp"] }[e.kind] ?? [];
   const top3 = (v.candidates ?? []).slice(0, 3);
   r.ambiguousOk = r.ambiguous && e.fit && top3.some((c) => surfKinds.includes(c.kind) && (!e.surface || new RegExp(e.surface).test(`${c.source} ${c.choose}`)));
-  r.verdictOk = r.ambiguous ? r.ambiguousOk : r.fit === e.fit && (!e.fit || r.kind === e.kind);
+  r.verdictOk = r.ambiguous ? r.ambiguousOk : r.fit === e.fit && (!e.fit ? e.kind !== "already-mcp" || r.kind === e.kind : r.kind === e.kind);
   const all = (v.tools ?? []).map((t) => ({ ...t, inputSchema: t.inputSchema }));
   // inspect --json omits schemas; fetch full tool list (all, incl. writes) for names/descriptions/required
   let full = all;

@@ -14,6 +14,7 @@ export const VALUE_FLAGS = new Set([
   "--target",
   "--depth",
   "--budget",
+  "--inspect-budget",
   "--port",
   "--host",
   "--token",
