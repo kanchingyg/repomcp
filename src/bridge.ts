@@ -66,7 +66,7 @@ export function resetLoopBreaker(): void {
   Object.assign(loopState, { hash: "", count: 0, at: 0 });
 }
 /** Blocks the 3rd identical call made within 2 seconds of the previous one; spaced-out polling is fine. */
-export function checkLoopBreaker(toolName: string, args: unknown, now = Date.now()): string | null {
+export function checkLoopBreaker(toolName: string, args: unknown, now: number = Date.now()): string | null {
   const h = createHash("sha256").update(`${toolName}:${canonicalizeJson(args)}`).digest("hex");
   loopState.count = h === loopState.hash && now - loopState.at < LOOP_WINDOW_MS ? loopState.count + 1 : 1;
   Object.assign(loopState, { hash: h, at: now });
